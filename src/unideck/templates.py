@@ -1,0 +1,241 @@
+"""User-defined slide templates: named image and text regions laid out below the title."""
+
+from __future__ import annotations
+
+import inspect
+import math
+import os
+import warnings
+from dataclasses import dataclass
+from typing import Dict, Optional, Sequence, Union
+
+from .theme import StyleRef, TextStyle
+
+_ALIGNS = ("left", "center", "right")
+_ANCHORS = ("top", "middle", "bottom")
+_RESERVED = ("deck", "title", "notes")
+DEFAULT_GAP = 0.3  # inches, as between the built-in templates' regions
+
+
+@dataclass(frozen=True)
+class ImageSlot:
+    """An image region of a :class:`SlideTemplate`.
+
+    ``name`` is the keyword the slide takes for the image. ``left``, ``top``,
+    ``width`` and ``height`` are fractions (0 to 1) of the area below the
+    slide title. The image is scaled to fit without distortion and centered.
+    Slots are numbered for :meth:`Slide.set_image` in the order the template
+    lists them.
+    """
+
+    name: str
+    left: float = 0.0
+    top: float = 0.0
+    width: float = 1.0
+    height: float = 1.0
+
+
+@dataclass(frozen=True)
+class TextBox:
+    """A text region of a :class:`SlideTemplate`.
+
+    ``name`` and the position are as for :class:`ImageSlot`. ``style`` is
+    the name of a theme style, such as "body" (the theme's body size and
+    text color, left aligned), "caption" (the caption size, muted and
+    centered) or one of your own from ``Theme(styles=...)``, or a
+    :class:`TextStyle`. ``size`` (points), ``align`` ("left", "center",
+    "right") and ``anchor`` ("top", "middle", "bottom") override the style.
+    """
+
+    name: str
+    left: float = 0.0
+    top: float = 0.0
+    width: float = 1.0
+    height: float = 1.0
+    style: StyleRef = "body"
+    size: Optional[float] = None
+    align: Optional[str] = None
+    anchor: str = "top"
+
+
+Region = Union[ImageSlot, TextBox]
+
+
+class SlideTemplate:
+    """A slide layout of your own, for :meth:`Deck.add_slide`.
+
+    Parameters
+    ----------
+    name:
+        What the template is called in :meth:`Deck.add_slide`.
+    regions:
+        :class:`ImageSlot` and :class:`TextBox` regions, positioned as
+        fractions of the area below the slide title (with a PowerPoint
+        template, its content placeholder). Neighboring regions are ``gap``
+        apart.
+    gap:
+        Space between neighboring regions, in inches (default 0.3, as on
+        the built-in templates). Regions at the edge of the area stay flush
+        with it, and equal fractions still give equal-sized regions.
+        Smaller gaps pack grids tighter; ``gap=0`` places regions exactly
+        where their fractions say.
+
+    Notes
+    -----
+    The slide takes ``title``, ``notes`` and one keyword per region name,
+    all optional: an image left out leaves its slot empty, and a text left
+    out leaves no text box. Register the template with
+    :meth:`Deck.add_slide_template` to give it a number, or pass it to
+    :meth:`Deck.add_slide` directly.
+
+    Examples
+    --------
+    ``three_up = SlideTemplate("three_up", [ImageSlot("a", 0, 0, 1/3, 1), ImageSlot("b", 1/3, 0, 1/3, 1), ImageSlot("c", 2/3, 0, 1/3, 1)])``
+    ``deck.add_slide_template(three_up)  # -> 6``
+    ``deck.add_slide(6, a=fig1, b=fig2, c=fig3, title="Three engines")``
+
+    :meth:`from_slide` makes a template from a slide of an existing presentation.
+    """
+
+    def __init__(self, name: str, regions: Sequence[Region], *, gap: float = DEFAULT_GAP) -> None:
+        self._copy = None  # the SlideCopy of a template made by from_slide
+        self._setup(name, regions, gap)
+        if not self.regions:
+            raise ValueError(f"SlideTemplate {name!r} has no regions")
+
+    @classmethod
+    def from_slide(cls, presentation, slide: int = 0, *, name: Optional[str] = None,
+                   names: Optional[Dict[str, Optional[str]]] = None) -> "SlideTemplate":
+        """A slide template copied from a slide of an existing presentation.
+
+        Slides of the template look like the original: its background, and the
+        shapes, logos and lines on it and on its layout and master, are
+        copied onto each one, at the same places on the slide (scaled if the
+        deck's slides are another size). Its pictures become image slots and
+        its text becomes text options, styled as on the original. Theme
+        colors and fonts and inherited styles are written out, so the slides
+        look the same in any deck, with or without a PowerPoint template.
+
+        Parameters
+        ----------
+        presentation:
+            A .pptx file (path or file object), a python-pptx
+            ``Presentation`` or a :class:`Deck`.
+        slide:
+            Which slide, counting from 0; negative counts from the end.
+        name:
+            What the template is called in :meth:`Deck.add_slide`. Defaults to
+            the file name and slide number, e.g. "review_3".
+        names:
+            Option names for the slide's shapes, by the shape names in
+            PowerPoint's selection pane: ``{"TextBox 4": "summary"}``. None
+            keeps a shape as it is, text and all (``{"Logo": None}``), and
+            a shape holding no picture or text can be named to take text.
+
+        Notes
+        -----
+        By default the pictures are ``image``, ``image_2``, ... and the
+        text ``text``, ``text_2``, ... in reading order (top to bottom, then
+        left to right); the title placeholder is ``title`` and a subtitle
+        placeholder ``subtitle``. Shapes holding text or a picture inside
+        a group stay as they are. Every option may be left out: an image
+        leaves an empty slot, and text left out leaves no text box. Charts,
+        media and embedded objects can't be copied and are left out, with
+        a warning. ``deck.help(template)`` lists the options.
+
+        Examples
+        --------
+        ``template = SlideTemplate.from_slide("review.pptx", 2)``
+        ``deck.add_slide_template(template)``
+        ``deck.add_slide(template.name, title="EGT", image=fig, text=["Peak 718 °C"])``
+        """
+        from pptx import Presentation
+
+        from .slide_copy import SlideCopy
+
+        path = os.fspath(presentation) if isinstance(presentation, (str, os.PathLike)) else None
+        prs = getattr(presentation, "prs", presentation)  # a Deck's presentation
+        if not hasattr(prs, "slide_layouts"):
+            prs = Presentation(presentation)
+        count = len(prs.slides)
+        if isinstance(slide, bool) or not isinstance(slide, int):
+            raise TypeError(f"slide must be a slide number (counting from 0), not {slide!r}")
+        if not -count <= slide < count:
+            where = repr(path) if path else "The presentation"
+            raise IndexError(f"{where} has {count} slide(s), no slide {slide} (slides count from 0)")
+        index = slide % count
+        source = SlideCopy(prs, index, dict(names or {}))
+        if source.skipped:
+            warnings.warn(f"Left out of the copy of slide {index}, as charts, media and embedded objects "
+                          f"can't be copied: {', '.join(map(repr, source.skipped))}", stacklevel=2)
+        if not source.regions and not source.title:
+            raise ValueError(f"Slide {index} has no pictures or text to fill in")
+        if name is None:
+            stem = os.path.splitext(os.path.basename(path))[0] if path else "slide"
+            name = f"{stem}_{index}"
+        template = cls.__new__(cls)
+        template._copy = source
+        template._origin = (repr(path) if path else "<presentation>", index)
+        regions = [(ImageSlot if image else TextBox)(option, *_fractions(box, source.size))
+                   for option, image, box in source.regions]
+        template._setup(name, regions, 0, title=source.title)
+        return template
+
+    def _setup(self, name: str, regions: Sequence[Region], gap: float, *, title: bool = True) -> None:
+        if not isinstance(name, str) or not name:
+            raise ValueError("A SlideTemplate needs a name")
+        if isinstance(gap, bool) or not isinstance(gap, (int, float)) or not (math.isfinite(gap) and gap >= 0):
+            raise ValueError(f"SlideTemplate {name!r}: gap must be a number of inches, 0 or more, not {gap!r}")
+        self.gap = gap
+        self.name = name
+        self.regions = tuple(regions)
+        seen = set()
+        for r in self.regions:
+            _check_region(name, r)
+            if r.name in seen:
+                raise ValueError(f"SlideTemplate {name!r} has two regions named {r.name!r}")
+            seen.add(r.name)
+        # add_slide checks options against this, as for the built-in templates,
+        # and help reads it; the annotations mark which options are images.
+        kw = inspect.Parameter.KEYWORD_ONLY
+        options = [("title", "str")] if title else []
+        options += [*((r.name, _annotation(r)) for r in self.regions), ("notes", "str")]
+        self.__signature__ = inspect.Signature(
+            [inspect.Parameter("deck", inspect.Parameter.POSITIONAL_ONLY)]
+            + [inspect.Parameter(n, kw, default=None, annotation=a) for n, a in options]
+        )
+
+    def __call__(self, deck, **options):
+        return deck._custom_slide(self, **options)
+
+    def __repr__(self) -> str:
+        if self._copy is not None:
+            return f"SlideTemplate.from_slide({self._origin[0]}, {self._origin[1]}, name={self.name!r})"
+        gap = "" if self.gap == DEFAULT_GAP else f", gap={self.gap!r}"
+        return f"SlideTemplate({self.name!r}, {list(self.regions)!r}{gap})"
+
+
+def _fractions(box, size):
+    """An EMU ``(left, top, width, height)`` box as fractions of a slide ``size``."""
+    left, top, width, height = box
+    return left / size[0], top / size[1], width / size[0], height / size[1]
+
+
+def _annotation(region: Region) -> str:
+    return "Optional[ImageLike]" if isinstance(region, ImageSlot) else "Optional[TextLike]"
+
+
+def _check_region(template: str, r) -> None:
+    if not isinstance(r, (ImageSlot, TextBox)):
+        raise TypeError(f"SlideTemplate {template!r}: regions must be ImageSlot or TextBox, not {r!r}")
+    if not r.name.isidentifier() or r.name in _RESERVED:
+        raise ValueError(f"SlideTemplate {template!r}: {r.name!r} can't be a region name")
+    for start, size, what in ((r.left, r.width, "left/width"), (r.top, r.height, "top/height")):
+        if not (0 <= start < 1 and 0 < size and start + size <= 1 + 1e-9):
+            raise ValueError(f"SlideTemplate {template!r}: region {r.name!r} {what} must stay within 0 to 1")
+    if isinstance(r, TextBox):
+        if not (isinstance(r.style, TextStyle) or isinstance(r.style, str) and r.style):
+            raise ValueError(f"SlideTemplate {template!r}: region {r.name!r} style must be a style name or a TextStyle")
+        for value, allowed, what in ((r.align, _ALIGNS + (None,), "align"), (r.anchor, _ANCHORS, "anchor")):
+            if value not in allowed:
+                raise ValueError(f"SlideTemplate {template!r}: region {r.name!r} {what} must be one of {allowed}")
