@@ -30,7 +30,7 @@ _BULLETS = {"buChar", "buAutoNum", "buBlip"}
 _HYPERLINKS = {"hlinkClick", "hlinkHover", "hlinkMouseOver"}
 _R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
 _TOKEN = "unideck:"  # stands in for a relationship id until the copy is put on a slide
-_RESERVED = ("deck", "notes")
+_RESERVED = ("deck", "notes", "placeholders")
 
 
 def _ranks(*groups: str) -> Dict[str, int]:
@@ -244,25 +244,10 @@ class SlideCopy:
                 self._items.append(None)  # its place in the stacking order, named below
                 taken.append((len(self._items) - 1, baked, role, names.get(name), box))
 
-        # Name the options: given names first, then defaults in reading order.
-        given = [t[3] for t in taken if t[3] is not None]
-        twice = sorted({n for n in given if given.count(n) > 1})
-        if twice:
-            raise ValueError(f"Two shapes would both be option {twice[0]!r}")
-        used, counts = set(given), {"image": 0, "text": 0}
         self.regions = []
-        for spot, el, role, name, box in _reading_order(taken):
-            ph = _placeholder_key(el)
-            if name is None and role == "text" and ph:
-                default = "title" if ph[0] in _TITLES else "subtitle" if ph[0] == "subTitle" else None
-                name = default if default not in used else None
-            while name is None:
-                counts[role] += 1
-                candidate = role if counts[role] == 1 else f"{role}_{counts[role]}"
-                name = candidate if candidate not in used else None
+        for (spot, el, role, _, box), name in option_names(taken):
             if name == "title" and role == "image":
                 raise ValueError("A picture can't be the title")
-            used.add(name)
             self._items[spot] = (el, name, role == "image")
             if name != "title":
                 self.regions.append((name, role == "image", box))
@@ -556,6 +541,46 @@ def _clipped(el, size) -> Optional[Box]:
     if right <= left or bottom <= top:
         return None
     return left, top, right - left, bottom - top
+
+
+def options(slide) -> List[Tuple[str, str, object]]:
+    """``(option name, role, shape)`` for each top-level shape of a
+    python-pptx ``slide`` that :meth:`SlideTemplate.from_slide` would make
+    an option, named as it would name them, in reading order. Roles are
+    "image" and "text"."""
+    taken = []
+    for shape in slide.shapes:
+        el = shape._element
+        role = None if _hidden(el) else _role(el)
+        if role is not None:
+            box = tuple(getattr(shape, side) or 0 for side in ("left", "top", "width", "height"))
+            taken.append((shape, el, role, None, box))
+    return [(name, role, shape) for (shape, _, role, _, _), name in option_names(taken)]
+
+
+def option_names(taken):
+    """Name the options ``taken``, tuples ending in (element, role, name
+    given or None, box): given names first, then the title and subtitle
+    placeholders, then "image", "image_2", ... and "text", "text_2", ...
+    in reading order. Returns ``(tuple, name)`` pairs in reading order."""
+    given = [t[-2] for t in taken if t[-2] is not None]
+    twice = sorted({n for n in given if given.count(n) > 1})
+    if twice:
+        raise ValueError(f"Two shapes would both be option {twice[0]!r}")
+    used, counts, named = set(given), {"image": 0, "text": 0}, []
+    for item in _reading_order(taken):
+        el, role, name, _ = item[-4:]
+        ph = _placeholder_key(el)
+        if name is None and role == "text" and ph:
+            default = "title" if ph[0] in _TITLES else "subtitle" if ph[0] == "subTitle" else None
+            name = default if default not in used else None
+        while name is None:
+            counts[role] += 1
+            candidate = role if counts[role] == 1 else f"{role}_{counts[role]}"
+            name = candidate if candidate not in used else None
+        used.add(name)
+        named.append((item, name))
+    return named
 
 
 def _reading_order(taken):

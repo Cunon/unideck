@@ -4,7 +4,7 @@ isn't installed.
 It understands what unideck puts on slides and the common parts of
 templates: backgrounds, the pictures and shapes on slide masters and
 layouts, placeholder positions and inherited text styles, theme colors and
-fonts, solid and gradient fills, and custom shapes. Charts, tables, shape
+fonts, solid and gradient fills, custom shapes and tables. Charts, shape
 rotation, effects such as shadows, and finer text features (columns,
 letter spacing, vertical text) are simplified or skipped, so a picture
 from here is a close approximation, not an exact rendering.
@@ -41,7 +41,15 @@ _SUPERSAMPLE = 2  # draw at twice the size and scale down, for smooth edges
 _EMU_PER_PT = 12700
 _FILLS = {"noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill"}
 _BULLETS = {"buNone", "buChar", "buAutoNum", "buBlip"}
+_NO_TABLE_STYLE = "{2D5ABB26-0587-4C30-8999-92F81FD0307C}"  # PowerPoint's "No Style, No Grid"
+_MEDIUM_2_ACCENT_1 = "{5C22544A-7EE6-4342-B048-85BDC9FD1C3A}"  # "Medium Style 2 - Accent 1", python-pptx's default
 _LINE_SHAPES = {"line", "straightConnector1", "bentConnector2", "bentConnector3", "curvedConnector3"}
+# Preset dashes as (dash, gap, ...) lengths in line widths, as PowerPoint draws them.
+_DASHES = {
+    "sysDot": (1, 1), "sysDash": (3, 1), "dash": (4, 3), "dashDot": (4, 3, 1, 3), "lgDash": (8, 3),
+    "lgDashDot": (8, 3, 1, 3), "lgDashDotDot": (8, 3, 1, 3, 1, 3), "sysDashDot": (3, 1, 1, 1),
+    "sysDashDotDot": (3, 1, 1, 1, 1, 1),
+}
 _PRESET_COLORS = {"black": (0, 0, 0), "white": (255, 255, 255), "red": (255, 0, 0), "green": (0, 128, 0),
                   "blue": (0, 0, 255), "yellow": (255, 255, 0), "gray": (128, 128, 128)}
 # A layout placeholder of this type inherits from the master's placeholder of that type.
@@ -133,7 +141,7 @@ class _Drawer:
             if tag == "pic":
                 self._picture(el, props, box, flip_h, flip_v, part)
             elif tag == "graphicFrame":
-                self._frame(el, box)
+                self._frame(el, box, part)
             else:
                 self._shape(el, props, box, flip_h, flip_v, part)
                 if tag == "sp":
@@ -154,7 +162,7 @@ class _Drawer:
                     x0, x1 = x1, x0
                 if flip_v:
                     y0, y1 = y1, y0
-                self.pen.line([(x0, y0), (x1, y1)], fill=line[0], width=line[1])
+                self._polyline([(x0, y0), (x1, y1)], *line)
             return
 
         outline = _outline(geom, box)
@@ -183,15 +191,130 @@ class _Drawer:
         if line:
             self._stroke(outline, box, *line)
 
-    def _frame(self, el, box) -> None:
-        """Tables, charts and diagrams: a labeled gray box."""
+    def _frame(self, el, box, part) -> None:
+        """Tables, drawn cell by cell; charts and diagrams: a labeled gray box."""
         data = el.find("a:graphic/a:graphicData", _NS)
+        tbl = data.find("a:tbl", _NS) if data is not None else None
+        if tbl is not None:
+            self._table(tbl, box, part)
+            return
         uri = data.get("uri", "") if data is not None else ""
         kind = next((k for k in ("table", "chart", "diagram") if k in uri), "object")
         self.pen.rectangle(box, fill=(243, 244, 246, 255), outline=(156, 163, 175, 255), width=2)
         font = _font(_font_path("", False, False), max(10, (box[3] - box[1]) // 10))
         self.pen.text(((box[0] + box[2]) / 2, (box[1] + box[3]) / 2), kind, font=font,
                       fill=(107, 114, 128, 255), anchor="mm")
+
+    # -------------------------------------------------------------- tables
+
+    def _table(self, tbl, box, part) -> None:
+        """A table: each cell's fill, then its text, then the lines. Of
+        PowerPoint's table styles, python-pptx's default is drawn as it
+        looks; others get a light grid where cells have no lines of their own."""
+        xs, ys, cells = self._table_layout(tbl, box)
+        style = (tbl.findtext("a:tblPr/a:tableStyleId", "", _NS) or "").strip()
+        styled = bool(style) and style != _NO_TABLE_STYLE
+        medium = style == _MEDIUM_2_ACCENT_1
+        for r, c, tc, span_c, span_r in cells:
+            rect = (round(xs[c]), round(ys[r]), round(xs[c + span_c]), round(ys[r + span_r]))
+            tc_pr = tc.find("a:tcPr", _NS)
+            fill = _fill_of(tc_pr) if tc_pr is not None else None
+            header = medium and r == 0 and tbl.find("a:tblPr", _NS).get("firstRow") in ("1", "true")
+            if fill is not None:
+                self._paint(fill, rect, part)
+            elif medium:
+                self.pen.rectangle((rect[0], rect[1], rect[2] - 1, rect[3] - 1), fill=self._medium_fill(tbl, r))
+            layout, (left, top, right, bottom), anchor = self._cell_layout(
+                tc, rect, (255, 255, 255, 255) if header else None)
+            height = layout.height()
+            y = top if anchor == "t" else bottom - height if anchor == "b" else top + (bottom - top - height) / 2
+            layout.draw(self.pen, left, right, y)
+        for r, c, tc, span_c, span_r in cells:
+            x0, y0, x1, y1 = xs[c], ys[r], xs[c + span_c], ys[r + span_r]
+            tc_pr = tc.find("a:tcPr", _NS)
+            for side, points in (("lnL", ((x0, y0), (x0, y1))), ("lnR", ((x1, y0), (x1, y1))),
+                                 ("lnT", ((x0, y0), (x1, y0))), ("lnB", ((x0, y1), (x1, y1)))):
+                ln = tc_pr.find(f"a:{side}", _NS) if tc_pr is not None else None
+                line = self._cell_line(ln) if ln is not None else None
+                if line is None and ln is None and medium:
+                    line = ((255, 255, 255, 255), max(1, round(12700 * self.scale)))
+                elif line is None and ln is None and styled:
+                    line = ((209, 213, 219, 255), 1)  # a table style's lines, which aren't read: a light grid
+                if line is not None:
+                    self.pen.line(points, fill=line[0], width=line[1])
+
+    def _medium_fill(self, tbl, row: int) -> RGBA:
+        """A cell's fill in "Medium Style 2 - Accent 1": the accent color in
+        the header, and tints of it (40% in banded rows, 20% elsewhere)."""
+        tbl_pr = tbl.find("a:tblPr", _NS)
+        first = tbl_pr.get("firstRow") in ("1", "true")
+        accent = self.theme.color_named("accent1")
+        if first and row == 0:
+            return accent
+        banded = tbl_pr.get("bandRow") in ("1", "true") and (row - first) % 2 == 0
+        tint = 0.4 if banded else 0.2
+        lin = [_linear(v / 255) for v in accent[:3]]
+        return tuple(round(_srgb(c + (1 - c) * (1 - tint)) * 255) for c in lin) + (255,)
+
+    def _cell_line(self, ln) -> Optional[Tuple[RGBA, int]]:
+        fill = _fill_of(ln)
+        if fill is None or etree.QName(fill).localname != "solidFill" or not len(fill):
+            return None
+        return self.theme.color(fill[0]), max(1, round(int(ln.get("w", "12700")) * self.scale))
+
+    def _table_layout(self, tbl, box):
+        """``(column edges, row edges, cells)`` of a table drawn in ``box``,
+        in pixels. Rows are as tall as their text needs, or their own height
+        if that's more. Cells are ``(row, column, a:tc, columns spanned,
+        rows spanned)``, leaving out those a merged cell covers."""
+        widths = [int(col.get("w", "0")) for col in tbl.findall("a:tblGrid/a:gridCol", _NS)]
+        sx = (box[2] - box[0]) / sum(widths) if sum(widths) else self.scale
+        xs = [float(box[0])]
+        for width in widths:
+            xs.append(xs[-1] + width * sx)
+        rows = tbl.findall("a:tr", _NS)
+        cells, heights = [], []
+        for r, tr in enumerate(rows):
+            height = int(tr.get("h", "0")) * self.scale
+            for c, tc in enumerate(tr.findall("a:tc", _NS)[:len(widths)]):
+                if tc.get("hMerge") in ("1", "true") or tc.get("vMerge") in ("1", "true"):
+                    continue
+                span_c = min(int(tc.get("gridSpan", "1")), len(widths) - c)
+                span_r = min(int(tc.get("rowSpan", "1")), len(rows) - r)
+                cells.append((r, c, tc, span_c, span_r))
+                if span_r == 1:
+                    rect = (xs[c], 0, xs[c + span_c], 0)
+                    layout, (_, top, _, _), _ = self._cell_layout(tc, rect)
+                    margins = top - rect[1] + self._cell_margin(tc, "marB", 45720)
+                    height = max(height, layout.height() + margins)
+            heights.append(height)
+        ys = [float(box[1])]
+        for height in heights:
+            ys.append(ys[-1] + height)
+        return xs, ys, cells
+
+    def _cell_margin(self, tc, side: str, default: int) -> float:
+        tc_pr = tc.find("a:tcPr", _NS)
+        return int(tc_pr.get(side, default) if tc_pr is not None else default) * self.scale
+
+    def _cell_layout(self, tc, rect, color=None):
+        """``(layout, text area, anchor)`` for the text of table cell ``tc``
+        filling ``rect``; ``color`` is a table style's text color, if any."""
+        left = rect[0] + self._cell_margin(tc, "marL", 91440)
+        right = rect[2] - self._cell_margin(tc, "marR", 91440)
+        top = rect[1] + self._cell_margin(tc, "marT", 45720)
+        bottom = rect[3] - self._cell_margin(tc, "marB", 45720)
+        body = tc.find("a:txBody", _NS)
+        styles = [body.find("a:lstStyle", _NS)] if body is not None else []
+        # The master's style for other text, below a table style's text color.
+        other = self.text_styles.find("p:otherStyle", _NS) if self.text_styles is not None else None
+        layout = _TextLayout(self, [s for s in styles if s is not None],
+                             other if other is not None else self.default_style, color, 1.0, 0.0, max(right - left, 1))
+        for p in (body.findall("a:p", _NS) if body is not None else []):
+            layout.add_paragraph(p)
+        tc_pr = tc.find("a:tcPr", _NS)
+        anchor = tc_pr.get("anchor", "t") if tc_pr is not None else "t"
+        return layout, (left, top, right, bottom), anchor
 
     # ------------------------------------------------------------- filling
 
@@ -200,7 +323,7 @@ class _Drawer:
         kind = etree.QName(fill).localname
         if kind == "solidFill" and len(fill):
             color = self.theme.color(fill[0])
-            if outline is None:
+            if outline is None and (color is None or color[3] == 255):  # drawn straight on: no transparency
                 self.pen.rectangle((box[0], box[1], box[2] - 1, box[3] - 1), fill=color)
                 return
             layer = Image.new("RGBA", (w, h), color)
@@ -274,8 +397,9 @@ class _Drawer:
                 image.putalpha(image.getchannel("A").point(lambda v: round(v * amount)))
         return image
 
-    def _line(self, props, style) -> Optional[Tuple[RGBA, int]]:
-        """Outline color and width (pixels) of a shape, or None for no outline."""
+    def _line(self, props, style) -> Optional[Tuple[RGBA, int, Optional[Tuple[int, ...]]]]:
+        """Outline color, width (pixels) and dash pattern (None for solid) of
+        a shape, or None for no outline."""
         ln = next((p.find("a:ln", _NS) for p in props if p.find("a:ln", _NS) is not None), None)
         width = int(ln.get("w", "9525")) if ln is not None and ln.get("w") else None
         fill = _fill_of(ln) if ln is not None else None
@@ -296,12 +420,17 @@ class _Drawer:
             width = width or 6350 * (1 + 2 * int(ref.get("idx")))
         if not color or not width:
             return None
-        return color, max(1, round(width * self.scale))
+        dash = ln.find("a:prstDash", _NS) if ln is not None else None
+        return color, max(1, round(width * self.scale)), _DASHES.get(dash.get("val")) if dash is not None else None
 
-    def _stroke(self, outline, box, color, width) -> None:
+    def _stroke(self, outline, box, color, width, dash=None) -> None:
         kind, data = outline
         x0, y0, x1, y1 = box[0], box[1], box[2] - 1, box[3] - 1
-        if kind == "rect":
+        if kind == "rect" and dash:
+            half = width // 2  # inside the box, as a solid outline is drawn
+            x0, y0, x1, y1 = x0 + half, y0 + half, x1 - half, y1 - half
+            self._polyline([(x0, y0), (x1, y0), (x1, y1), (x0, y1), (x0, y0)], color, width, dash)
+        elif kind == "rect":
             self.pen.rectangle((x0, y0, x1, y1), outline=color, width=width)
         elif kind == "round":
             self.pen.rounded_rectangle((x0, y0, x1, y1), radius=data, outline=color, width=width)
@@ -313,7 +442,12 @@ class _Drawer:
                 if closed:
                     pts.append(pts[0])
                 if len(pts) > 1:
-                    self.pen.line(pts, fill=color, width=width, joint="curve")
+                    self._polyline(pts, color, width, dash)
+
+    def _polyline(self, points, color, width, dash=None) -> None:
+        """A line through ``points``, dashed by the ``dash`` pattern if given."""
+        for piece in _dashed(points, [n * width for n in dash]) if dash else [points]:
+            self.pen.line(piece, fill=color, width=width, joint="curve")
 
     # ---------------------------------------------------------------- text
 
@@ -397,6 +531,18 @@ class TextMeasure:
         layout, (_, top, _, bottom), _ = laid
         room = max(bottom - top, 1)
         return max(0.0, layout.height() / room - 1)
+
+
+    def table_rows(self, frame) -> List[int]:
+        """The height (EMU) each row of the table in ``frame`` (a
+        graphicFrame) needs: its text's, or its own height if that's more."""
+        xfrm = frame.find("p:xfrm", _NS)
+        tbl = frame.find("a:graphic/a:graphicData/a:tbl", _NS)
+        if xfrm is None or tbl is None:
+            return []
+        box = _Transform(self.d.scale).box(xfrm)[0]
+        _, ys, _ = self.d._table_layout(tbl, box)
+        return [round((b - a) / self.d.scale) for a, b in zip(ys, ys[1:])]
 
 
 class _TextLayout:
@@ -761,6 +907,27 @@ def _xfrm(el, props):
 def _props(el):
     """A shape's spPr (or a group's grpSpPr)."""
     return el.find("p:spPr", _NS)
+
+
+def _dashed(points, pattern) -> List[list]:
+    """The dashes of a line through ``points``, as point lists, for a
+    ``pattern`` of dash and gap lengths repeated along it."""
+    dashes, current, step, left = [], [points[0]], 0, pattern[0]
+    for (ax, ay), (bx, by) in zip(points, points[1:]):
+        length, done = math.hypot(bx - ax, by - ay), 0.0
+        while length - done > left:
+            done += left
+            point = (ax + (bx - ax) * done / length, ay + (by - ay) * done / length)
+            if step % 2 == 0:  # a dash ends here
+                dashes.append(current + [point])
+            current = [point]
+            step = (step + 1) % len(pattern)
+            left = pattern[step]
+        left -= length - done
+        current.append((bx, by))
+    if step % 2 == 0 and len(current) > 1:
+        dashes.append(current)
+    return dashes
 
 
 def _fill_of(el):

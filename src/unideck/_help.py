@@ -116,9 +116,9 @@ _CATEGORIES = [
     ("From python-pptx", "Deck", ["from_presentation"]),
     ("Slides","Deck", ["add_slide", "add_slide_template", "slide_templates"]),
     ("Batches", "Deck", ["add_image_pairs"]),
-    ("Output & preview", "Deck", ["save", "render", "show", "slides"]),
+    ("Output & preview", "Deck", ["save", "render", "show", "render_template", "show_template", "slides"]),
     ("Slide (returned by add_slide)", "Slide",
-     ["set_image", "clear_image", "set_text", "slots", "pictures", "slide_template", "help", "render", "show"]),
+     ["set_image", "clear_image", "set_text", "set_table", "text_boxes", "images", "tables", "slots", "pictures", "slide_template", "help", "render", "show"]),
     ("Info", "Deck", ["help"]),
 ]
 
@@ -153,7 +153,7 @@ def _find_template(key, deck=None):
 
 def _custom_template_doc(template) -> str:
     """A docstring for a :class:`SlideTemplate`, built from its regions."""
-    from .templates import ImageSlot, TextBox
+    from .templates import ImageSlot, TableSlot, TextBox
 
     if template._copy is not None:
         return _copied_template_doc(template)
@@ -172,11 +172,14 @@ def _custom_template_doc(template) -> str:
         if isinstance(r, ImageSlot):
             lines += [f"{r.name}:", f"    Image slot {slot} {where}. None leaves it empty for :meth:`Slide.set_image`."]
             slot += 1
+        elif isinstance(r, TableSlot):
+            lines += [f"{r.name}:", f"    Table {where}: a Table, DataFrame, dict of columns or list of rows. "
+                      "Left out, no table is added; :meth:`Slide.set_table` adds one."]
         else:
             extras = [f"{f} {getattr(r, f)!r}" for f in ("size", "align", "anchor")
                       if getattr(r, f) != getattr(TextBox, f)]
             style = f"{r.style!r} style" + "".join(", " + e for e in extras)
-            lines += [f"{r.name}:", f"    Text box {where}, {style}. Left out, no text box is added."]
+            lines += [f"{r.name}:", f"    Text box {where}, {style}. Left out, :meth:`Slide.set_text` can add it."]
     lines += ["notes:", "    Speaker notes."]
     return "\n".join(lines)
 
@@ -203,7 +206,7 @@ def _copied_template_doc(template) -> str:
             lines += [f"{r.name}:", f"    Image slot {slot} {where}. None leaves it empty for :meth:`Slide.set_image`."]
             slot += 1
         else:
-            lines += [f"{r.name}:", f"    Text {where}, styled as on the original. Left out, no text box is added."]
+            lines += [f"{r.name}:", f"    Text {where}, styled as on the original. Left out, :meth:`Slide.set_text` can add it."]
     lines += ["notes:", "    Speaker notes."]
     return "\n".join(lines)
 
@@ -244,13 +247,17 @@ def _template_help(number, name, build, slide=None) -> None:
 
 
 def _template_classes() -> dict:
-    from .templates import ImageSlot, SlideTemplate, TextBox
+    from .shapes import ImageShape, TextBoxShape
+    from .tables import Cells, Table, TableShape
+    from .templates import ImageSlot, SlideTemplate, TableSlot, TextBox
     from .markup import md
     from .text import Numbered, Rich, Span
     from .theme import TextStyle
 
     return {"slidetemplate": SlideTemplate, "imageslot": ImageSlot, "textbox": TextBox,
-            "span": Span, "rich": Rich, "textstyle": TextStyle, "md": md, "numbered": Numbered}
+            "span": Span, "rich": Rich, "textstyle": TextStyle, "md": md, "numbered": Numbered,
+            "textboxshape": TextBoxShape, "imageshape": ImageShape, "table": Table, "tableslot": TableSlot,
+            "tableshape": TableShape, "cells": Cells}
 
 
 def _public(cls) -> dict:
@@ -326,7 +333,8 @@ def show_help(topic=None, deck=None) -> None:
         options = options.replace(", notes", "").replace("notes, ", "")
         print(f"  {number:>2}. {_hc(repr(template), 'name')}  {_hc(options, 'sig')}")
     print("  deck.help('image_text') or deck.help(4) explains one template's options, and")
-    print("  slide.help() those of a slide already made.")
+    print("  slide.help() those of a slide already made. deck.show_template('image_text') shows")
+    print("  a template with everything it holds filled in and labeled.")
     print("  Make your own with SlideTemplate and deck.add_slide_template(); deck.help('SlideTemplate').")
     print("  SlideTemplate.from_slide('file.pptx', 3) copies one from a slide you already have.")
 
@@ -472,7 +480,7 @@ def _topic(key, deck=None) -> None:
             return
 
     known = ["Deck", "Slide", "Theme", "SlideTemplate", "ImageSlot", "TextBox", "Span", "Rich", "TextStyle", "md",
-             "Numbered"] + [label for label, _, _ in _CATEGORIES]
+             "Numbered", "TextBoxShape", "ImageShape", "Table", "TableSlot", "TableShape", "Cells"] + [label for label, _, _ in _CATEGORIES]
     known += [name for name, _ in _slide_templates(deck)]
     known += [n for cls in owners.values() for n in _public(cls)]
     if key.isdigit():

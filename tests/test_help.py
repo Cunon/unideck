@@ -25,7 +25,7 @@ def test_overview_numbers_the_decks_templates(capsys):
     Deck(slide_templates=[template]).help()
     out = capsys.readouterr().out
     assert "1. 'title'  title, subtitle" in out
-    assert "6. 'three_up'  title, a, b, c" in out
+    assert "7. 'three_up'  title, a, b, c" in out
 
 
 def test_module_help_has_no_deck_section(capsys):
@@ -44,7 +44,7 @@ def test_overview_shows_the_decks_theme(capsys):
     "topic, expected",
     [
         ("add_slide", "image_fraction"),
-        ("Slide.set_image", "slide.set_image(image, slot=0)"),
+        ("Slide.set_image", "slide.set_image(image, slot=0, *, alt_text=None)"),
         ("set_image", "slide.set_image"),
         ("render", "See also Slide.render"),
         ("Theme", "accent_color"),
@@ -96,22 +96,22 @@ def test_template_topic_lists_its_options(capsys, topic):
     Deck().help(topic)
     out = capsys.readouterr().out
     assert "Slide template 4 or 'image_text'" in out
-    assert "deck.add_slide('image_text', text=..., image=None, title=None, text_side='right'," in out
+    assert "deck.add_slide('image_text', text=None, image=None, title=None, text_side='right'," in out
     assert "image_fraction:" in out and "THIS SLIDE" not in out
 
 
 def test_template_topic_without_a_deck(capsys):
     unideck.help("title")
-    assert "deck.add_slide('title', title=..., subtitle=None, notes=None)" in capsys.readouterr().out
+    assert "deck.add_slide('title', title=None, subtitle=None, notes=None)" in capsys.readouterr().out
 
 
 def test_custom_template_topic_describes_its_regions(capsys):
     template = _three_up()
     deck = Deck(slide_templates=[template])
-    for topic in ("three_up", 6, template):
+    for topic in ("three_up", 7, template):
         deck.help(topic)
         out = capsys.readouterr().out
-        assert "Slide template 6 or 'three_up'" in out
+        assert "Slide template 7 or 'three_up'" in out
         assert "Image slot 1 at (0.333, 0, 0.333, 0.85)" in out
         assert "'caption' style, size 12" in out
     Deck().help(template)  # not registered: no number

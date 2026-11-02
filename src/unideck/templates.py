@@ -13,7 +13,7 @@ from .theme import StyleRef, TextStyle
 
 _ALIGNS = ("left", "center", "right")
 _ANCHORS = ("top", "middle", "bottom")
-_RESERVED = ("deck", "title", "notes")
+_RESERVED = ("deck", "title", "notes", "placeholders")
 DEFAULT_GAP = 0.3  # inches, as between the built-in templates' regions
 
 
@@ -58,7 +58,27 @@ class TextBox:
     anchor: str = "top"
 
 
-Region = Union[ImageSlot, TextBox]
+@dataclass(frozen=True)
+class TableSlot:
+    """A table region of a :class:`SlideTemplate`.
+
+    ``name`` and the position are as for :class:`ImageSlot`. The slide takes
+    the table's data under ``name``: a :class:`Table`, or anything a Table
+    takes (a pandas DataFrame, a dict of columns, a list of rows, ...). The
+    table is as wide as the region and starts at its top, and its rows are
+    as tall as their text needs; if that's taller than the region, it's
+    handled as ``Deck(overflow=...)`` says. ``slide.tables[name]`` formats
+    it, and :meth:`Slide.set_table` replaces its data.
+    """
+
+    name: str
+    left: float = 0.0
+    top: float = 0.0
+    width: float = 1.0
+    height: float = 1.0
+
+
+Region = Union[ImageSlot, TextBox, TableSlot]
 
 
 class SlideTemplate:
@@ -69,7 +89,7 @@ class SlideTemplate:
     name:
         What the template is called in :meth:`Deck.add_slide`.
     regions:
-        :class:`ImageSlot` and :class:`TextBox` regions, positioned as
+        :class:`ImageSlot`, :class:`TextBox` and :class:`TableSlot` regions, positioned as
         fractions of the area below the slide title (with a PowerPoint
         template, its content placeholder). Neighboring regions are ``gap``
         apart.
@@ -83,16 +103,17 @@ class SlideTemplate:
     Notes
     -----
     The slide takes ``title``, ``notes`` and one keyword per region name,
-    all optional: an image left out leaves its slot empty, and a text left
-    out leaves no text box. Register the template with
+    all optional and all fillable later: an image left out leaves its slot
+    empty, and a text or table left out leaves no text box or table until
+    :meth:`Slide.set_text` or :meth:`Slide.set_table` adds it. Register the template with
     :meth:`Deck.add_slide_template` to give it a number, or pass it to
     :meth:`Deck.add_slide` directly.
 
     Examples
     --------
     ``three_up = SlideTemplate("three_up", [ImageSlot("a", 0, 0, 1/3, 1), ImageSlot("b", 1/3, 0, 1/3, 1), ImageSlot("c", 2/3, 0, 1/3, 1)])``
-    ``deck.add_slide_template(three_up)  # -> 6``
-    ``deck.add_slide(6, a=fig1, b=fig2, c=fig3, title="Three engines")``
+    ``deck.add_slide_template(three_up)  # -> 7``
+    ``deck.add_slide(7, a=fig1, b=fig2, c=fig3, title="Three engines")``
 
     :meth:`from_slide` makes a template from a slide of an existing presentation.
     """
@@ -222,12 +243,14 @@ def _fractions(box, size):
 
 
 def _annotation(region: Region) -> str:
-    return "Optional[ImageLike]" if isinstance(region, ImageSlot) else "Optional[TextLike]"
+    if isinstance(region, ImageSlot):
+        return "Optional[ImageLike]"
+    return "Optional[TableLike]" if isinstance(region, TableSlot) else "Optional[TextLike]"
 
 
 def _check_region(template: str, r) -> None:
-    if not isinstance(r, (ImageSlot, TextBox)):
-        raise TypeError(f"SlideTemplate {template!r}: regions must be ImageSlot or TextBox, not {r!r}")
+    if not isinstance(r, (ImageSlot, TextBox, TableSlot)):
+        raise TypeError(f"SlideTemplate {template!r}: regions must be ImageSlot, TextBox or TableSlot, not {r!r}")
     if not r.name.isidentifier() or r.name in _RESERVED:
         raise ValueError(f"SlideTemplate {template!r}: {r.name!r} can't be a region name")
     for start, size, what in ((r.left, r.width, "left/width"), (r.top, r.height, "top/height")):

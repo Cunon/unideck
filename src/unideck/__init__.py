@@ -13,13 +13,16 @@ Call ``unideck.help()`` (or ``deck.help()``) for a categorized API overview.
 from ._help import show_help as help
 from .deck import Deck, Slide, TextOverflowWarning
 from .images import render_image
-from .templates import ImageSlot, SlideTemplate, TextBox
+from .templates import ImageSlot, SlideTemplate, TableSlot, TextBox
 from .markup import md
 from .render import RenderError
+from .shapes import ImageShape, TextBoxShape
+from .tables import Cells, Table, TableShape
 from .text import Numbered, Rich, Span
 from .theme import TextStyle, Theme
 
 # help is left out of __all__ so ``from unideck import *`` keeps the builtin.
-__all__ = ["Deck", "ImageSlot", "Numbered", "RenderError", "Rich", "Slide", "SlideTemplate", "Span", "TextBox", "TextOverflowWarning",
-           "TextStyle", "Theme", "md", "render_image"]
+__all__ = ["Cells", "Deck", "ImageShape", "ImageSlot", "Numbered", "RenderError", "Rich", "Slide", "SlideTemplate", "Span",
+           "Table", "TableShape", "TableSlot", "TextBox", "TextBoxShape", "TextOverflowWarning", "TextStyle", "Theme", "md",
+           "render_image"]
 __version__ = "0.1.0"

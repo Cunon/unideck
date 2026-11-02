@@ -71,10 +71,11 @@ class Theme:
 
     ``styles`` gives :class:`TextStyle` looks names to use them by. The
     built-in names are "title" (slide titles), "title_slide" (the title
-    slide's title), "subtitle", "body" (text boxes), "caption" and "code"
-    (Markdown code in backticks, set in Consolas); they take their font,
-    size, color and weight from the fields here, and a style given under
-    one of those names is laid over it, e.g.
+    slide's title), "subtitle", "body" (text boxes), "caption", "code"
+    (Markdown code in backticks, set in Consolas), "table" (table cells, in
+    ``table_size``) and "table_header" (a table's header row, white and
+    bold); they take their font, size, color and weight from the fields
+    here, and a style given under one of those names is laid over it, e.g.
     ``styles={"caption": TextStyle(italic=True)}``.
     With a template, slide titles and subtitles keep the template's look.
     """
@@ -85,6 +86,7 @@ class Theme:
     subtitle_size: int = 22
     body_size: int = 18
     caption_size: int = 14
+    table_size: int = 14
     title_color: str = "1F2937"
     text_color: str = "374151"
     muted_color: str = "6B7280"
@@ -142,6 +144,8 @@ class Theme:
             "body": TextStyle(size=self.body_size, color=self.text_color),
             "caption": TextStyle(size=self.caption_size, color=self.muted_color, align="center"),
             "code": TextStyle(font="Consolas"),
+            "table": TextStyle(size=self.table_size, color=self.text_color),
+            "table_header": TextStyle(size=self.table_size, color="FFFFFF", bold=True),
         }
 
 

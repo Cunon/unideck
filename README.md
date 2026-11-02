@@ -47,6 +47,7 @@ layout, by number or by name, and the options (all passed by keyword) fill it in
 | 3 | `"two_images"` | `left=None`, `right=None`, `title=None`, `captions=None` | Two images side by side, optional caption under each |
 | 4 | `"image_text"` | `image=None`, `text`, `title=None`, `text_side="right"`, `image_fraction=0.62`, `font_size=None`, `text_style="body"` | One large image with a text box beside it |
 | 5 | `"text"` | `text`, `title=None`, `font_size=None`, `text_style="body"` | Title over full-width text or bullets |
+| 6 | `"table"` | `data`, `title=None`, `font_size=None` | A table across the slide (see [Tables](#tables)) |
 
 ```python
 deck.add_slide("title", title="Results", subtitle="Batch 7")
@@ -56,6 +57,7 @@ deck.add_slide(5, title="Takeaways", text="""
     - Stable
     - Quiet
 """)   # 5 is "text"
+deck.add_slide("table", title="Peak EGT", data=df)   # a DataFrame, dict of columns, list of rows, ...
 ```
 
 Every template also accepts `notes="..."` for speaker notes, and `add_slide`
@@ -68,6 +70,21 @@ your own templates too:
 
 ```python
 deck.help("image_text")      # or deck.help(4): every option, its default and what it does
+```
+
+To see what a template looks like, render a demo of it. Every object it holds is
+filled in and labeled with the option that fills it: images are gray crossed boxes
+filling their slots, text boxes are outlined to show their extent, and tables have
+sample rows. The demo uses the deck's theme and PowerPoint template, and the deck
+itself is left as it was:
+
+```python
+deck.show_template("image_text")   # one template, by name, number or SlideTemplate
+deck.show_template()               # every template of the deck, tiled 3 across
+Deck().show_template()             # the built-in templates
+
+images = deck.render_template(["title", 7])   # PIL images instead, like deck.render
+images[0].save("title_demo.png")
 ```
 
 A slide you've already made knows its template (`slide.slide_template`), and
@@ -88,9 +105,9 @@ slide.help()
 
 ### Your own slide templates
 
-Describe a layout as named regions, each an `ImageSlot` or a `TextBox`
-placed as fractions (0 to 1) of the area below the title, then register it
-with `deck.add_slide_template`. It gets the next number, starting at 6:
+Describe a layout as named regions, each an `ImageSlot`, a `TextBox` or a
+`TableSlot`, placed as fractions (0 to 1) of the area below the title, then register it
+with `deck.add_slide_template`. It gets the next number, starting at 7:
 
 ```python
 from unideck import Deck, ImageSlot, SlideTemplate, TextBox
@@ -103,8 +120,8 @@ three_up = SlideTemplate("three_up", [
 ])
 
 deck = Deck("results.pptx")
-deck.add_slide_template(three_up)             # -> 6
-deck.add_slide(6, a=fig1, b=fig2, c=fig3, title="Three engines", note="Same scale")
+deck.add_slide_template(three_up)             # -> 7
+deck.add_slide(7, a=fig1, b=fig2, c=fig3, title="Three engines", note="Same scale")
 deck.add_slide("three_up", a=fig4, title="Just one so far")   # b and c left empty
 ```
 
@@ -120,6 +137,8 @@ deck.add_slide("three_up", a=fig4, title="Just one so far")   # b and c left emp
   centered), a style of your own from `Theme(styles=...)` or a `TextStyle`
   (see [Styling](#styling)), and `size=`, `align=` (`"left"`, `"center"`,
   `"right"`) and `anchor=` (`"top"`, `"middle"`, `"bottom"`) to override it.
+- A `TableSlot(name, ...)` takes a table's data under its name, as the
+  "table" template's `data` does (see [Tables](#tables)).
 - With a PowerPoint template, regions are placed inside the layout's content area.
 - `Deck(slide_templates=[three_up, ...])` registers templates when making the deck, and
   `deck.add_slide(three_up, ...)` uses one without registering it.
@@ -213,20 +232,142 @@ slide.set_text(caption=None)            # remove it
 slide.set_text(notes="Mention the sensor swap")
 ```
 
-You can add text a slide was made without wherever the slide has room
-for it:
+Everything on a slide can be filled in or replaced at any time, so a slide
+can start out empty and get its contents later:
 
-- the `text` of "text" and "image_text" slides
-- your own templates' text boxes
-- a title slide's subtitle (without a template)
-- the captions of a slide made with any caption
+```python
+slide = deck.add_slide("image")
+slide.set_text(title="EGT", caption="Engine A")
+slide.set_image(fig)
 
-A title or caption that was left out can't be added later, because the
-layout gave its space to the picture.
+slide = deck.add_slide("table")
+slide.set_text(title="Peak EGT")
+slide.set_table(data=df)
+```
+
+Adding or removing a title or caption moves the rest of the slide, to where
+it would be had the slide been made that way. What you moved yourself through
+`slide.text_boxes` or `slide.images` stays where you put it. With a PowerPoint
+template, a title or subtitle needs a placeholder for it on the slide's layout.
+
+To fill slides in by hand in PowerPoint instead, ask for placeholders in what's
+left empty, for a whole deck or one slide:
+
+```python
+deck = Deck(placeholders=True)
+slide = deck.add_slide("image", title="EGT")   # the picture and caption get placeholders
+deck.add_slide("text", placeholders=False)     # not this one
+```
+
+They're PowerPoint's own: "Click to add text", or picture or table icons, while
+editing, and nothing in a slide show, a PDF or `slide.show()`. Text typed into one
+takes the element's look. `set_text`, `set_image` and `set_table` fill them too.
+Room is kept for every title and caption, so a slide looks as if they were there.
 
 `slide.pptx` is the underlying python-pptx slide, and other attributes
 (`slide.shapes`, `slide.notes_slide`, ...) are passed through to it, so you
 can adjust anything further.
+
+### Formatting text boxes and pictures
+
+`slide.text_boxes` gives the slide's text options as `TextBoxShape`
+objects, by the template's option names, and `slide.images` its image
+slots as `ImageShape` objects, by slot number. This works for every
+template: built-in, your own, and those copied from a slide. Their
+attributes read the formatting on the slide, and setting one changes it:
+
+```python
+slide = deck.add_slide("image_text", image=fig, title="EGT", text="- Peak 718 °C")
+
+tb = slide.text_boxes["text"]
+tb.font = "Arial"
+tb.font_size = 20
+tb.border_linestyle = "dash"
+tb.border_color = "DC2626"
+tb.margin = 0.2              # inches of padding inside the border
+tb.line_spacing = 1.15
+
+img = slide.images[0]
+img.fit = "cover"            # fill the slot, cropping the overflow
+img.crop_left = 0.5          # show only the right half of the image
+img.width = 7                # inches: resize the slot, and refit the picture
+img.border_width = 1.5
+img.alt_text = "EGT of engines A to C over the 120 s run"
+
+tb            # TextBoxShape('text', font='Arial', font_size=20, ..., border_linestyle='dash')
+tb.formatting # every attribute as a dict
+```
+
+| Attribute | `TextBoxShape` | `ImageShape` | Values |
+| --- | --- | --- | --- |
+| `font`, `font_size`, `font_color` | ✓ | | typeface name, points, hex |
+| `bold`, `italic`, `underline` | ✓ | | `True` / `False` |
+| `align`, `anchor` | ✓ | | `"left"`, `"center"`, `"right"` / `"top"`, `"middle"`, `"bottom"` |
+| `line_spacing` | ✓ | | a multiple of single spacing, e.g. `1.15` |
+| `space_before`, `space_after` | ✓ | | points, around every paragraph |
+| `margin`, `margin_left`, `margin_top`, `margin_right`, `margin_bottom` | ✓ | | inches between the box's edge and its text |
+| `fill_color` | ✓ | | hex; `None` for no fill |
+| `fill_transparency` | ✓ | | `0` (opaque) to `1` (invisible); needs a fill |
+| `transparency` | | ✓ | `0` (opaque, default) to `1` (invisible) |
+| `fit` | | ✓ | `"contain"` (default), `"cover"`, `"stretch"` |
+| `crop_left`, `crop_top`, `crop_right`, `crop_bottom` | | ✓ | fraction of the image cut off that side, `0` to under `1` |
+| `left`, `top`, `width`, `height` | ✓ | ✓ | inches; for images, the slot's |
+| `alt_text` | | ✓ | a description for screen readers |
+| `border_color`, `border_width`, `border_linestyle` | ✓ | ✓ | hex, points, `"solid"`, `"dot"`, `"square_dot"`, `"dash"`, `"dash_dot"`, `"long_dash"`, `"long_dash_dot"`, `"long_dash_dot_dot"`; `None` for no border |
+
+- The font attributes apply to all of the box's text, Spans and
+  sub-bullets included. Reading one gives `None` where the text doesn't set
+  it or its parts differ.
+- A border given only a style or a color is 1 pt wide, and one given only a
+  width or a style is in the theme's text color.
+- Margins left unset are PowerPoint's: 0.1 in left and right, 0.05 in at
+  the top and bottom. Space before a box's first paragraph doesn't show.
+- `fit` belongs to the slot: `"contain"` scales the picture to fit
+  inside, `"cover"` fills the slot and crops what's over evenly from both
+  sides (the whole image stays in the file, for PowerPoint's Crop tool),
+  and `"stretch"` fills it, distorted.
+- An image's `left`, `top`, `width` and `height` are its slot's. Setting
+  them moves or resizes the slot and fits the picture to it again, so it
+  isn't distorted; `img.shape.width` is the picture's own width. A text
+  box's move and resize the box, and the text wraps to it.
+- The crop is cut first and the rest is fitted, so cropping in on part of
+  a plot lets `"contain"` make that part bigger. Like `fit`, it belongs to
+  the slot. The whole image stays in the file.
+- Position and size aren't in `formatting` or the printed form.
+- `fill_transparency` makes a text box's fill see-through, not its text.
+  It needs a fill, so set `fill_color` first. A new `fill_color` keeps the
+  transparency, and `fill_color = None` removes both. An image's
+  `transparency` belongs to the slot, like its border.
+- `alt_text` belongs to the picture, so a new one doesn't inherit it:
+  pass `slide.set_image(fig, slot, alt_text="...")`. Pictures have none
+  unless you give one.
+- What you set is kept. `slide.set_text` writes new text in the same
+  formatting and place, and `slide.set_image` gives a new picture the same
+  place, fit, crop and border. An empty slot or a caption with no text yet takes what's set on
+  it when it's filled. The captions of a `"two_images"` slide are
+  `slide.text_boxes["captions", 0]` and `["captions", 1]`.
+- `tb.shape` and `img.shape` are the python-pptx shapes, for anything else.
+
+Slides kept by `Deck.from_presentation` have them too. Their text boxes
+are the shapes holding text and the text placeholders, named as
+`SlideTemplate.from_slide` would name them: `"title"`, `"subtitle"`,
+then `"text"`, `"text_2"`, ... top to bottom, then left to right. Their
+images are the pictures, in the same order:
+
+```python
+deck = Deck.from_presentation(Presentation("review.pptx"))
+slide = deck.slides[2]
+list(slide.text_boxes)                      # ['title', 'text']
+slide.text_boxes["title"].font_color = "DC2626"
+slide.images[0].border_width = 2
+slide.text_boxes["text"].shape.name         # 'TextBox 4', as in PowerPoint's selection pane
+```
+
+Shapes inside a group, hidden shapes and shapes without text are left out.
+These slides have no image slots, so their pictures' `fit` is `None` and
+can't be set. Their `left`, `top`, `width` and `height` are the picture's
+own (changing `width` alone stretches it), and cropping moves the
+picture's edges in, at the same scale, as PowerPoint's Crop tool does.
 
 ### Previewing slides in Jupyter
 
@@ -266,8 +407,11 @@ or for the whole deck (`Deck(..., render_engine="builtin")`, or set
 The built-in renderer covers everything unideck puts on slides and the
 common parts of templates: backgrounds (solid, gradient, picture), the
 logos and shapes on slide masters and layouts, placeholder positions and
-inherited text styles, theme colors and fonts. Charts and tables appear as
-labeled boxes, and rotation and effects such as shadows are skipped.
+inherited text styles, theme colors and fonts. Tables are drawn cell by
+cell, merged cells included. Of PowerPoint's table styles it draws
+python-pptx's default ("Medium Style 2 - Accent 1"), and gives tables in
+other styles a light grid. Charts appear as labeled boxes, and rotation and
+effects such as shadows are skipped.
 
 unideck looks for LibreOffice's `soffice` on the PATH and in the usual
 install locations; set `UNIDECK_SOFFICE` to point at it otherwise. With
@@ -282,6 +426,86 @@ including a generator, and places two images per slide (an odd last image
 gets its own slide). `titles` is one per slide, `captions` one per image.
 Combined with `close_figures=True`, plots can be generated, placed and freed
 one at a time.
+
+## Tables
+
+A table slide takes its data as `data`, and a `TableSlot` region of your
+own templates under its name:
+
+```python
+from unideck import Deck, ImageSlot, SlideTemplate, Table, TableSlot
+
+deck.add_slide("table", title="Peak EGT", data=df)
+
+plot_and_table = SlideTemplate("plot_and_table", [
+    ImageSlot("plot", 0, 0, 0.6, 1),
+    TableSlot("stats", 0.6, 0, 0.4, 1),
+])
+deck.add_slide(plot_and_table, plot=fig, stats=Table(df, number_format=".1f"))
+```
+
+The data can be any of these, or a `Table` holding one:
+
+- a pandas `DataFrame` (its column names are the header) or `Series`
+- a dict of columns: `{"Engine": ["A", "B"], "Peak (°C)": [684, 695]}`
+- a list of rows: `[["Engine", "Peak (°C)"], ["A", 684], ["B", 695]]`, the
+  first being the header
+- a list of dicts, one per row
+- a 2-D numpy array (no header)
+
+`Table(data, header=None, index=None, number_format=None)` says how to
+read it:
+
+- `header=False` leaves the column names out, and `True` makes an array's
+  first row the header.
+- `index=` decides whether a DataFrame's index is the first column. By
+  default it is unless it's the plain 0, 1, 2, ... index.
+- `number_format` is a format spec (`".1f"`, `",d"`, `".1%"`), a function, or
+  a dict of either by column name or number. By default whole numbers are
+  written in full and others to 6 significant figures.
+
+Cells take text as text boxes do (Markdown, `Span`, `Rich`), columns of
+numbers are right-aligned, and missing values (None, NaN, `pd.NA`) leave a
+cell blank.
+
+A new table has a header row in the theme's accent color, light gray bands
+on every second row, thin lines between rows, `Theme(table_size=14)` text
+(or the slide's `font_size`), and columns sized to their contents. It's as
+wide as its space and as tall as its rows' text needs. A table too tall for
+its space is handled as `Deck(overflow=...)` says: a warning, or smaller
+text. The text styles `"table"` and `"table_header"` restyle every table's
+text through the theme.
+
+`slide.tables` gives each table as a `TableShape`, whose attributes change
+it there and then:
+
+```python
+t = slide.tables["data"]
+t.header_fill = "1E3A8A"
+t.band_color = "EFF6FF"             # None: no bands
+t.grid = "all"                      # "horizontal" (default), "all", "outer", "none"
+t.grid_color, t.grid_width = "93C5FD", 1
+t.font, t.font_size = "Georgia", 12
+t.column_widths = [3, 1.5, 1.5]     # inches
+t.left, t.top, t.width = 7, 1.6, 5.5
+
+t.column(-1).align = "center"       # rows and columns count from 0; the header is row 0
+t.row(2).fill_color = "FEF3C7"
+t.cell(3, 1).font_color = "DC2626"
+t.body.font_color = "374151"        # t.header, t.body and t.cells pick those cells
+```
+
+Rows, columns, cells, `t.header` and `t.body` take `font`, `font_size`,
+`font_color`, `bold`, `italic`, `underline`, `align`, `anchor`,
+`fill_color` and `margin`. Reading one gives the value the cells share, or
+`None`. `t.table` is the python-pptx table, for anything else.
+
+`slide.set_table(data=new_df)` puts new data in the table's place,
+formatted as the old one was, as far as the new table has those rows and
+columns. `None` removes the table. Tables on slides kept by
+`Deck.from_presentation` are in `slide.tables` too, as `"table"`,
+`"table_2"`, ... in reading order. Their look may come from a PowerPoint
+table style, which the attributes don't read, but setting them works.
 
 ## Images
 

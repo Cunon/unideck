@@ -396,20 +396,18 @@ def test_add_slide_rejects_unknown_templates_and_options():
         deck.add_slide("imag", image=_figure())
     with pytest.raises(TypeError, match="add_slide\\('title'\\).*caption.*it takes title, subtitle, notes"):
         deck.add_slide("title", title="t", caption="c")
-    with pytest.raises(TypeError, match="missing.*text"):
-        deck.add_slide("text", title="no body")
     assert len(deck) == 0
 
 
 def test_templates_are_numbered():
     deck = Deck()
-    assert deck.slide_templates == {1: "title", 2: "image", 3: "two_images", 4: "image_text", 5: "text"}
+    assert deck.slide_templates == {1: "title", 2: "image", 3: "two_images", 4: "image_text", 5: "text", 6: "table"}
     by_number = deck.add_slide(5, title="t", text=["a"])
     by_name = deck.add_slide("text", title="t", text=["a"])
     assert _texts(by_number) == _texts(by_name)
     assert deck.add_slide(3, left=_figure()).slots == 2
-    with pytest.raises(ValueError, match="No slide template 6"):
-        deck.add_slide(6)
+    with pytest.raises(ValueError, match="No slide template 7"):
+        deck.add_slide(7)
     with pytest.raises(ValueError, match="No slide template 0"):
         deck.add_slide(0, title="t")
 
@@ -426,12 +424,12 @@ def _three_up():
 def test_custom_templates_get_the_next_numbers():
     other = SlideTemplate("plot_notes", [ImageSlot("plot", 0, 0, 0.6, 1), TextBox("text", 0.6, 0, 0.4, 1)])
     deck = Deck(slide_templates=[_three_up()])
-    assert deck.add_slide_template(other) == 7
-    assert deck.slide_templates[6] == "three_up" and deck.slide_templates[7] == "plot_notes"
+    assert deck.add_slide_template(other) == 8
+    assert deck.slide_templates[7] == "three_up" and deck.slide_templates[8] == "plot_notes"
     with pytest.raises(ValueError, match="already has"):
         deck.add_slide_template(_three_up())
 
-    slide = deck.add_slide(6, a=_figure(), c=_figure(), title="Three", note="All engines", notes="n")
+    slide = deck.add_slide(7, a=_figure(), c=_figure(), title="Three", note="All engines", notes="n")
     assert slide.slots == 3 and slide.pictures[1] is None
     assert {"Three", "All engines"} <= set(_texts(slide))
     assert slide.notes_slide.notes_text_frame.text == "n"
@@ -459,7 +457,7 @@ def test_custom_template_can_be_passed_directly_and_checks_options():
     deck = Deck()
     template = _three_up()
     slide = deck.add_slide(template, a=_figure())
-    assert slide.slots == 3 and 6 not in deck.slide_templates
+    assert slide.slots == 3 and 7 not in deck.slide_templates
     with pytest.raises(TypeError, match="it takes title, a, b, c, note, notes"):
         deck.add_slide(template, d=_figure())
 
