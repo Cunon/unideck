@@ -144,9 +144,9 @@ def test_late_title_leaves_what_was_moved_by_hand():
     deck = Deck()
     slide = deck.add_slide("image_text", image=_picture(), text="b")
     slide.text_boxes["text"].top = 1.0
-    slide.images[0].top = 2.0
+    slide.images["image"].top = 2.0
     slide.set_text(title="T")
-    assert slide.text_boxes["text"].top == 1.0 and slide.images[0].top == 2.0
+    assert slide.text_boxes["text"].top == 1.0 and slide.images["image"].top == 2.0
 
 
 def test_late_title_moves_tables_and_your_own_regions():
@@ -154,7 +154,7 @@ def test_late_title_moves_tables_and_your_own_regions():
     deck = Deck()
     whole = deck.add_slide(template, title="T", a=_picture(), note="n")
     late = deck.add_slide(template)
-    late.set_image(_picture())
+    late.set_image(a=_picture())
     late.set_text(note="n")
     late.set_text(title="T")
     assert _geometry(late) == _geometry(whole)
@@ -195,9 +195,9 @@ def test_a_template_deck_takes_any_text_later_and_back_again(tmp_path):
         slide.set_text(title=None)
 
     slide = deck.add_slide("image", image=_picture())
-    before = slide.images[0].height
+    before = slide.images["image"].height
     slide.set_text(title="T", caption="C")
-    assert _texts(slide) == ["T", "C"] and slide.images[0].height < before
+    assert _texts(slide) == ["T", "C"] and slide.images["image"].height < before
 
     # A title put back must not share an id with what was added meanwhile.
     for slide in deck.slides:
@@ -312,8 +312,8 @@ def test_placeholders_go_in_what_is_empty_and_fill_in(template, kinds, tmp_path)
     if template in ("image_text", "text"):
         text["text"] = "B"
     slide.set_text(**text)
-    for slot in range(slide.slots):
-        slide.set_image(_picture(), slot)
+    images = {"image": ["image"], "two_images": ["left", "right"], "image_text": ["image"]}.get(template, [])
+    slide.set_image(**{name: _picture() for name in images})
     if template == "table":
         slide.set_table(data={"a": [1]})
     assert sorted(_texts(slide))[0] in ("B", "T") and "T" in _texts(slide)
@@ -343,7 +343,7 @@ def test_placeholders_keep_the_room_and_look_of_what_they_stand_for():
     assert look.get("sz") == "3200" and look.get("b") == "1" and look.getparent().get("algn") == "l"
 
     empty.set_text(title="T", caption="C")
-    empty.set_image(_picture())
+    empty.set_image(image=_picture())
     assert _geometry(empty) == _geometry(whole)
 
 

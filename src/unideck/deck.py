@@ -114,8 +114,8 @@ class Slide:
     """One slide in a :class:`Deck`.
 
     Remembers the image slots unideck laid out on the slide, so pictures can
-    be swapped or filled in later with :meth:`set_image`. Slots are numbered
-    left to right from 0. :attr:`text_boxes`, :attr:`images` and
+    be swapped or filled in later with :meth:`set_image`, by the template's
+    image option names. Slots are numbered left to right from 0. :attr:`text_boxes`, :attr:`images` and
     :attr:`tables` give its text boxes, pictures and tables as objects
     whose attributes (``font_size``, ``border_linestyle``, ...) change their
     formatting, and :meth:`set_table` replaces a table's data. The python-pptx
@@ -185,8 +185,8 @@ class Slide:
         return {key: TextBoxShape(self, key) for key in self._spots}
 
     @property
-    def images(self) -> List[ImageShape]:
-        """The slide's image slots as :class:`ImageShape` objects, by slot number.
+    def images(self) -> Dict[str, ImageShape]:
+        """The slide's image slots as :class:`ImageShape` objects, by option name.
 
         Their attributes read and change where the slot is (``left``,
         ``top``, ``width``, ``height``), how the picture fills it (``fit``:
@@ -194,15 +194,19 @@ class Slide:
         ...), its ``alt_text`` and its border: ``border_color``,
         ``border_width`` and ``border_linestyle``. Empty slots are listed
         too, and give their place, fit, crop and border to the picture
-        :meth:`set_image` puts there. On a slide unideck didn't make (one
-        kept by :meth:`Deck.from_presentation`), they're its pictures and
-        picture placeholders, top to bottom, then left to right.
+        :meth:`set_image` puts there. Names are the template's image
+        options ("image", "left", "right", ...).
 
-        ``slide.images[0].border_linestyle = "dash"``
+        On a slide unideck didn't make (one kept by
+        :meth:`Deck.from_presentation`), they're its pictures and picture
+        placeholders, named as :meth:`SlideTemplate.from_slide` would name
+        them: "image", "image_2", ... top to bottom, then left to right.
+
+        ``slide.images["image"].border_linestyle = "dash"``
         """
         if self._template is None:
             return found_shapes(self)[1]
-        return [ImageShape(self, slot) for slot in range(self.slots)]
+        return {name: ImageShape(self, slot, name=name) for slot, name in enumerate(self._image_options())}
 
     @property
     def tables(self) -> Dict[str, TableShape]:
@@ -272,21 +276,74 @@ class Slide:
         return len(self._boxes)
 
     @property
-    def pictures(self) -> List:
-        """The picture shape in each slot, or None where a slot is empty."""
-        return list(self._pictures)
+    def pictures(self) -> Dict:
+        """The picture shape of each image option, by name, or None where
+        its slot is empty: ``slide.pictures["image"]``. On a slide unideck
+        didn't make, its pictures, named as in :attr:`images`."""
+        return {name: view.shape for name, view in self.images.items()}
 
-    def set_image(self, image: ImageLike, slot: int = 0, *, alt_text: Optional[str] = None):
-        """Put ``image`` in ``slot``, replacing any picture already there.
+    def set_image(self, *, alt_text: Union[str, Dict[str, str], None] = None, **images) -> None:
+        """Change the slide's images, by the option names of its template.
 
-        The image is cropped and fitted to the slot as the slot's ``crop_*``
-        and ``fit`` say (see :attr:`images`; scaled to fit inside, by
-        default) and takes the border set on the slot. ``alt_text`` describes it for screen readers.
-        Returns the new picture shape.
+        ``slide.set_image(left=a, right=b)`` puts each image in its option's
+        slot, replacing any picture already there; None empties the slot.
+        A new picture is cropped and fitted to its slot as the slot's
+        ``crop_*`` and ``fit`` say (see :attr:`images`; scaled to fit
+        inside, by default) and takes the border set on the slot.
+        ``alt_text`` describes the new pictures for screen readers: a
+        string when one image is given, or a dict of strings by option
+        name. :attr:`pictures` gives the new picture shapes.
         """
-        if alt_text is not None and not isinstance(alt_text, str):
-            raise TypeError(f"alt_text must be a string or None, not {type(alt_text).__name__}")
-        self.clear_image(slot)
+        names = self._image_options()
+        for name in images:
+            if name not in names:
+                self._no_image_option(name, names)
+        given = [name for name, image in images.items() if image is not None]
+        if isinstance(alt_text, str):
+            if len(given) != 1:
+                raise TypeError(f"alt_text is one string, but {len(given)} images were given; "
+                                "pass a dict of strings by option name")
+            alt_text = {given[0]: alt_text}
+        elif alt_text is None:
+            alt_text = {}
+        elif isinstance(alt_text, dict):
+            for name, text in alt_text.items():
+                if name not in given:
+                    raise ValueError(f"alt_text has {name!r}, but no image was given for it")
+                if not isinstance(text, str):
+                    raise TypeError(f"alt_text[{name!r}] must be a string, not {type(text).__name__}")
+        else:
+            raise TypeError(f"alt_text must be a string, a dict of strings by option name or None, "
+                            f"not {type(alt_text).__name__}")
+        for name, image in images.items():
+            slot = names.index(name)
+            if image is None:
+                self._clear_slot(slot)
+            else:
+                self._put_image(slot, image, alt_text.get(name))
+
+    def _image_options(self) -> List[str]:
+        """The names of the template's image options, by slot."""
+        if self._template is None:
+            return []
+        params = inspect.signature(self._template).parameters
+        return [name for name, param in params.items() if _is_image_option(param)]
+
+    def _no_image_option(self, name: str, names: List[str], method: str = "set_image"):
+        if self._template is None:
+            raise TypeError(f"{method}() got {name!r}, but this slide wasn't made with add_slide, so it has no "
+                            "image slots; change its pictures through slide.pptx")
+        if name == "notes" or name in self._spots or any(isinstance(k, tuple) and k[0] == name for k in self._spots):
+            raise ValueError(f"{name!r} is text; use slide.set_text({name}=...)")
+        if name in self._tables:
+            raise ValueError(f"{name!r} is a table; use slide.set_table({name}=...)")
+        have = ", ".join(names) or "none"
+        raise TypeError(f"{method}() got an unknown option {name!r}; this slide's image options are {have}")
+
+    def _put_image(self, slot: int, image: ImageLike, alt_text: Optional[str] = None):
+        """Put ``image`` in ``slot``, replacing any picture already there,
+        and return the new picture shape."""
+        self._clear_slot(slot)
         picture = self._deck._add_picture(self.pptx, image, self._boxes[slot], self._fits[slot], self._crops[slot])
         if self._finishers[slot] is not None:
             self._finishers[slot](picture)
@@ -297,10 +354,20 @@ class Slide:
         self._sync_prompts()
         return picture
 
-    def clear_image(self, slot: int = 0) -> None:
+    def clear_image(self, name: str) -> None:
+        """Remove the picture of image option ``name``, leaving its slot empty.
+
+        ``slide.clear_image("right")`` does what ``slide.set_image(right=None)``
+        does. The slot keeps its place, fit, crop and border for the picture
+        that fills it next.
+        """
+        names = self._image_options()
+        if name not in names:
+            self._no_image_option(name, names, "clear_image")
+        self._clear_slot(names.index(name))
+
+    def _clear_slot(self, slot: int) -> None:
         """Remove the picture in ``slot``, leaving the slot empty."""
-        if not -self.slots <= slot < self.slots:
-            raise IndexError(f"Slide has {self.slots} image slot(s), no slot {slot}")
         picture = self._pictures[slot]
         if picture is None:
             return
@@ -451,7 +518,7 @@ class Slide:
                             "notes can be set; change its text through slide.pptx")
         params = inspect.signature(self._template).parameters if self._template is not None else {}
         if name in params and _is_image_option(params[name]):
-            raise ValueError(f"{name!r} is an image; use slide.set_image(image, slot)")
+            raise ValueError(f"{name!r} is an image; use slide.set_image({name}=...)")
         if name in params:
             raise ValueError(f"This slide's layout has no {name} placeholder, so it has no room for one; "
                              f"the text it can change is {', '.join(text)}")
@@ -1640,7 +1707,7 @@ class Deck:
         self._spots, self._tables, self._layout = {}, {}, None
         for i, (_, image) in enumerate(images):
             if image is not None:
-                wrapped.set_image(image, i)
+                wrapped._put_image(i, image)
         if self._prompting:
             wrapped._prompts = {}
             wrapped._sync_prompts()

@@ -44,7 +44,7 @@ def test_overview_shows_the_decks_theme(capsys):
     "topic, expected",
     [
         ("add_slide", "image_fraction"),
-        ("Slide.set_image", "slide.set_image(image, slot=0, *, alt_text=None)"),
+        ("Slide.set_image", "slide.set_image(*, alt_text=None, **images)"),
         ("set_image", "slide.set_image"),
         ("render", "See also Slide.render"),
         ("Theme", "accent_color"),
@@ -134,7 +134,7 @@ def test_slide_help_shows_its_values(capsys):
     assert "text = ['Peak']" in out
     assert "image_fraction = 0.5\n" in out
     assert "text_side = 'right'  (default)" in out
-    assert "image = slot 0, empty: slide.set_image(image, 0)" in out
+    assert "image = slot 0, empty: slide.set_image(image=...)" in out
 
 
 def test_custom_slide_help_shows_slot_state(capsys):

@@ -127,8 +127,7 @@ deck.add_slide("three_up", a=fig4, title="Just one so far")   # b and c left emp
 
 - Region names become the slide's options, alongside `title` and `notes`.
   All are optional: a missing image leaves an empty slot (fill it later with
-  `slide.set_image(fig, slot)`, slots numbered in the order listed) and a
-  missing text leaves no text box.
+  `slide.set_image(b=fig)`) and a missing text leaves no text box.
 - Neighboring regions are 0.3 in apart, regions at the edge of the area stay
   flush with it, and equal fractions give equal-sized regions. Change the
   spacing with `SlideTemplate(..., gap=0.1)` (inches) to pack a grid tighter, or
@@ -207,20 +206,21 @@ walks through all of this with a worked example.
 
 ### Changing a slide later
 
-Each slide remembers its image slots (numbered left to right from 0), so you
-can swap a picture or fill a slot you left empty:
+Each slide remembers its image slots, so you can swap a picture or fill a
+slot you left empty. `slide.set_image` takes the slide template's image
+options by name:
 
 ```python
 slide = deck.add_slide("two_images", left=fig_a, title="Before / after")  # right slot empty
 ...
-slide.set_image(fig_b, slot=1)          # fill it
-deck.slides[3].set_image(new_fig)       # replace the picture on slide 4
-slide.clear_image(0)                    # empty a slot again
+slide.set_image(right=fig_b)            # fill it
+deck.slides[3].set_image(image=new_fig) # replace the picture on slide 4
+slide.set_image(left=None)              # empty a slot again (or slide.clear_image("left"))
 ```
 
 Leave out an image (or pass `None`) to leave its slot empty. A
 replacement is scaled to fit the slot just like the original. `slide.pictures`
-lists the picture in each slot (None where empty).
+gives the picture of each image option, by name (None where empty).
 
 Text works the same way. `slide.set_text` takes the slide template's text options
 by name, and the new text is styled as the old was:
@@ -238,7 +238,7 @@ can start out empty and get its contents later:
 ```python
 slide = deck.add_slide("image")
 slide.set_text(title="EGT", caption="Engine A")
-slide.set_image(fig)
+slide.set_image(image=fig)
 
 slide = deck.add_slide("table")
 slide.set_text(title="Peak EGT")
@@ -272,7 +272,7 @@ can adjust anything further.
 
 `slide.text_boxes` gives the slide's text options as `TextBoxShape`
 objects, by the template's option names, and `slide.images` its image
-slots as `ImageShape` objects, by slot number. This works for every
+slots as `ImageShape` objects, by their option names too. This works for every
 template: built-in, your own, and those copied from a slide. Their
 attributes read the formatting on the slide, and setting one changes it:
 
@@ -287,7 +287,7 @@ tb.border_color = "DC2626"
 tb.margin = 0.2              # inches of padding inside the border
 tb.line_spacing = 1.15
 
-img = slide.images[0]
+img = slide.images["image"]
 img.fit = "cover"            # fill the slot, cropping the overflow
 img.crop_left = 0.5          # show only the right half of the image
 img.width = 7                # inches: resize the slot, and refit the picture
@@ -339,7 +339,8 @@ tb.formatting # every attribute as a dict
   transparency, and `fill_color = None` removes both. An image's
   `transparency` belongs to the slot, like its border.
 - `alt_text` belongs to the picture, so a new one doesn't inherit it:
-  pass `slide.set_image(fig, slot, alt_text="...")`. Pictures have none
+  pass `slide.set_image(image=fig, alt_text="...")`, or a dict by option
+  name for several images at once. Pictures have none
   unless you give one.
 - What you set is kept. `slide.set_text` writes new text in the same
   formatting and place, and `slide.set_image` gives a new picture the same
@@ -352,14 +353,14 @@ Slides kept by `Deck.from_presentation` have them too. Their text boxes
 are the shapes holding text and the text placeholders, named as
 `SlideTemplate.from_slide` would name them: `"title"`, `"subtitle"`,
 then `"text"`, `"text_2"`, ... top to bottom, then left to right. Their
-images are the pictures, in the same order:
+images are the pictures, named `"image"`, `"image_2"`, ... in the same order:
 
 ```python
 deck = Deck.from_presentation(Presentation("review.pptx"))
 slide = deck.slides[2]
 list(slide.text_boxes)                      # ['title', 'text']
 slide.text_boxes["title"].font_color = "DC2626"
-slide.images[0].border_width = 2
+slide.images["image"].border_width = 2
 slide.text_boxes["text"].shape.name         # 'TextBox 4', as in PowerPoint's selection pane
 ```
 

@@ -24,7 +24,7 @@ class ImageSlot:
     ``name`` is the keyword the slide takes for the image. ``left``, ``top``,
     ``width`` and ``height`` are fractions (0 to 1) of the area below the
     slide title. The image is scaled to fit without distortion and centered.
-    Slots are numbered for :meth:`Slide.set_image` in the order the template
+    Slots are numbered (:attr:`ImageShape.slot`) in the order the template
     lists them.
     """
 

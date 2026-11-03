@@ -224,10 +224,11 @@ def test_slides_are_listed_in_order():
 def test_set_image_replaces_picture_and_drops_old_image(tmp_path):
     deck = Deck(tmp_path / "d.pptx")
     slide = deck.add_slide("image", image=Image.new("RGB", (30, 20), "red"), title="t", caption="c")
-    old = slide.pictures[0]
+    old = slide.pictures["image"]
 
-    new = slide.set_image(Image.new("RGB", (10, 40), "blue"))
-    assert _pictures(slide) == [new] and slide.pictures == [new]
+    slide.set_image(image=Image.new("RGB", (10, 40), "blue"))
+    new = slide.pictures["image"]
+    assert _pictures(slide) == [new] and slide.pictures == {"image": new}
     assert _color(new) == (0, 0, 255)
     assert new.width / new.height == pytest.approx(10 / 40, rel=0.01)
     assert new.top == old.top or new.left == old.left  # same slot, refitted
@@ -243,20 +244,29 @@ def test_empty_slots_can_be_filled_later():
     pair = deck.add_slide("two_images", title="later", captions=["a", "b"])
     single = deck.add_slide("image_text", text="words")
     deck.add_slide("text", title="in between", text="x")
-    assert _pictures(pair) == [] and pair.pictures == [None, None]
+    assert _pictures(pair) == [] and pair.pictures == {"left": None, "right": None}
 
-    right = pair.set_image(_figure(), 1)
-    left = pair.set_image(_figure(), 0)
-    single.set_image(_figure())
+    pair.set_image(right=_figure())
+    pair.set_image(left=_figure())
+    left, right = pair.pictures.values()
+    single.set_image(image=_figure())
     assert left.left < right.left
     assert len(_pictures(pair)) == 2 and len(_pictures(single)) == 1
 
-    pair.clear_image(0)
-    assert _pictures(pair) == [right] and pair.pictures == [None, right]
-    with pytest.raises(IndexError):
-        pair.set_image(_figure(), 2)
-    with pytest.raises(IndexError):
-        deck.slides[-1].set_image(_figure())
+    pair.clear_image("left")
+    assert _pictures(pair) == [right] and pair.pictures == {"left": None, "right": right}
+    pair.set_image(right=None)  # None empties a slot, as clear_image does
+    assert pair.pictures == {"left": None, "right": None}
+    pair.set_image(left=_figure(), right=_figure())
+    assert len(_pictures(pair)) == 2
+    with pytest.raises(TypeError, match=r"clear_image\(\) got an unknown option 'middle'"):
+        pair.clear_image("middle")
+    with pytest.raises(TypeError, match="unknown option 'middle'; this slide's image options are left, right"):
+        pair.set_image(middle=_figure())
+    with pytest.raises(ValueError, match=r"set_text\(captions=\.\.\.\)"):
+        pair.set_image(captions=_figure())
+    with pytest.raises(TypeError, match="image options are none"):
+        deck.slides[-1].set_image(image=_figure())
 
 
 def test_replacing_one_copy_of_a_shared_image_keeps_the_other(tmp_path):
@@ -265,7 +275,7 @@ def test_replacing_one_copy_of_a_shared_image_keeps_the_other(tmp_path):
     slide = deck.add_slide("two_images", left=img, right=img)
     assert len(_image_rels(slide)) == 1  # python-pptx stores the image once
 
-    slide.set_image(Image.new("RGB", (20, 20), "blue"), 0)
+    slide.set_image(left=Image.new("RGB", (20, 20), "blue"))
     deck.save()
     (reopened,) = Presentation(tmp_path / "d.pptx").slides
     assert sorted(_color(p) for p in _pictures(reopened)) == [(0, 0, 255), (255, 0, 0)]
@@ -430,7 +440,7 @@ def test_custom_templates_get_the_next_numbers():
         deck.add_slide_template(_three_up())
 
     slide = deck.add_slide(7, a=_figure(), c=_figure(), title="Three", note="All engines", notes="n")
-    assert slide.slots == 3 and slide.pictures[1] is None
+    assert slide.slots == 3 and slide.pictures["b"] is None
     assert {"Three", "All engines"} <= set(_texts(slide))
     assert slide.notes_slide.notes_text_frame.text == "n"
     a, b, c = slide._boxes
@@ -438,7 +448,7 @@ def test_custom_templates_get_the_next_numbers():
     assert a.left == Inches(0.5) and c.right == deck.prs.slide_width - Inches(0.5)
     assert a.right < b.left and b.right < c.left
 
-    slide.set_image(_figure(), 1)
+    slide.set_image(b=_figure())
     assert len(_pictures(slide)) == 3
     notes = deck.add_slide("plot_notes", plot=_figure(), text=["x", ["y"]])
     assert "x\ny" in _texts(notes)

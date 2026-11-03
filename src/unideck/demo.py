@@ -37,7 +37,7 @@ def fill_demo(slide, image_names: Sequence[str]) -> None:
         slide.set_table(**{name: [[name, "Column 2", "Column 3"], ["Row 1", "...", "..."], ["Row 2", "...", "..."]]})
     for slot, name in enumerate(image_names):
         box = slide._boxes[slot]
-        slide.set_image(sample_image(name, (box.width, box.height)), slot, alt_text=f"Sample image: {name}")
+        slide.set_image(**{name: sample_image(name, (box.width, box.height))}, alt_text=f"Sample image: {name}")
 
 
 def sample_image(label: str, shape: Tuple[int, int]) -> Image.Image:

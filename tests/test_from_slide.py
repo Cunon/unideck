@@ -100,8 +100,9 @@ def test_picture_keeps_the_originals_frame_and_stacking(source):
     template = _template(source)
     deck = Deck(slide_templates=[template], widescreen=False)  # the source's 4:3, so nothing is scaled
     slide = deck.add_slide(template.name)
-    assert slide.pictures == [None]
-    picture = slide.set_image(_png("red", (100, 100)))
+    assert slide.pictures == {"image": None}
+    slide.set_image(image=_png("red", (100, 100)))
+    picture = slide.pictures["image"]
     assert picture._element.spPr.prstGeom.get("prst") == "roundRect"
     shapes = list(slide.shapes)
     assert shapes.index(picture) < [s.name for s in shapes].index("Over the photo")
@@ -194,7 +195,7 @@ def test_copies_a_template_slide_with_its_master(tmp_path):
 
     def logo_parts(slide):
         return [slide.pptx.part.related_part(s._element.blipFill.blip.rEmbed) for s in slide.shapes
-                if s.shape_type == MSO_SHAPE_TYPE.PICTURE and s not in slide.pictures]
+                if s.shape_type == MSO_SHAPE_TYPE.PICTURE and s not in slide.pictures.values()]
 
     assert logo_parts(first) and logo_parts(first) == logo_parts(second)  # the master's logo, stored once
     deck.save(tmp_path / "out.pptx")
@@ -210,7 +211,7 @@ def test_copy_from_a_deck_onto_a_template(tmp_path):
     assert [r.name for r in template.regions] == ["text", "image", "text_2"] and not template._copy.title
     other = Deck(template=TEMPLATE, slide_templates=[template])
     slide = other.add_slide("again", text="Heading", image=_png("red"), text_2="y")
-    assert slide.pictures[0] is not None
+    assert slide.pictures["image"] is not None
     other.save(tmp_path / "again.pptx")
 
 

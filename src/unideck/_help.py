@@ -236,7 +236,7 @@ def _template_help(number, name, build, slide=None) -> None:
     for p in params:
         if _is_image_option(p):
             filled = slide._pictures[slot] is not None
-            value = f"slot {slot}, " + ("filled" if filled else _hc(f"empty: slide.set_image(image, {slot})", "sig"))
+            value = f"slot {slot}, " + ("filled" if filled else _hc(f"empty: slide.set_image({p.name}=...)", "sig"))
             slot += 1
         elif p.name in slide._options:
             value = repr(slide._options[p.name])

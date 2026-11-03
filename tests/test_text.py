@@ -265,7 +265,7 @@ def test_template_text_moves_the_placeholder_beside_the_image(tmp_path):
     deck = Deck(template=_plain_template(tmp_path), template_text=True)
     slide = deck.add_slide("image_text", image=Image.new("RGB", (60, 40)), text=["x"], font_size=14)
     ph = _content_ph(slide)
-    (picture,) = slide.pictures
+    picture = slide.pictures["image"]
     assert ph.left > picture.left + picture.width - Inches(0.01)
     assert ph.text_frame.paragraphs[0].runs[0].font.size == Pt(14)
 
