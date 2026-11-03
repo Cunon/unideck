@@ -28,7 +28,7 @@ class ImageSlot:
     - "content" (the default): the area below the slide title (with a
       PowerPoint template, its content placeholder). Neighboring regions
       are the template's ``gap`` apart, and the region moves with the rest
-      of the slide when a title or caption is added or removed.
+      of the slide when a title or takeaway is added or removed.
     - "slide": the whole slide, from its top left corner, for anything
       outside the content area: a footer, a logo, a side panel. The region
       is exactly where its fractions say, with no gap, and stays there.

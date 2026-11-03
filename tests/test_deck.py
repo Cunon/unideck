@@ -11,6 +11,7 @@ import pytest
 from PIL import Image
 from pptx import Presentation
 from pptx.enum.shapes import MSO_SHAPE_TYPE, PP_PLACEHOLDER
+from pptx.oxml.ns import qn
 from pptx.util import Inches, Pt
 
 from unideck import Deck, ImageSlot, SlideTemplate, TextBox, Theme, render_image
@@ -131,8 +132,8 @@ def test_all_slide_types_roundtrip(tmp_path):
     out = tmp_path / "deck.pptx"
     with Deck(out) as deck:
         deck.add_slide("title", title="Results", subtitle="Batch 1", notes="hello")
-        deck.add_slide("image", image=_figure(), title="Single", caption="cap")
-        deck.add_slide("two_images", left=_figure(), right=_figure(), title="Pair", captions=["left", "right"])
+        deck.add_slide("image", image=_figure(), title="Single", takeaway="cap")
+        deck.add_slide("two_images", left_image=_figure(), right_image=_figure(), title="Pair", takeaway="both")
         deck.add_slide("image_text", image=_figure(), text=["one", ["one.a"], "two"], title="Detail")
         deck.add_slide("image_text", image=_figure(), text="para 1\npara 2", text_side="left")
         deck.add_slide("text", title="Summary", text=["a", "b"])
@@ -145,7 +146,7 @@ def test_all_slide_types_roundtrip(tmp_path):
     assert len(_pictures(slides[1])) == 1
     assert {"Single", "cap"} <= set(_texts(slides[1]))
     assert len(_pictures(slides[2])) == 2
-    assert {"Pair", "left", "right"} <= set(_texts(slides[2]))
+    assert {"Pair", "both"} <= set(_texts(slides[2]))
     assert len(_pictures(slides[3])) == 1
     assert "one\none.a\ntwo" in _texts(slides[3])
     assert len(_pictures(slides[5])) == 0
@@ -154,7 +155,7 @@ def test_all_slide_types_roundtrip(tmp_path):
 def test_pictures_keep_aspect_ratio_and_stay_on_slide():
     deck = Deck()
     for slide in (
-        deck.add_slide("two_images", left=_figure((3, 8)), right=_figure((10, 2)), title="t", captions=["a", None]),
+        deck.add_slide("two_images", left_image=_figure((3, 8)), right_image=_figure((10, 2)), title="t", takeaway="a"),
         deck.add_slide("image_text", image=_figure((12, 3)), text="text"),
         deck.add_slide("image_text", image=_figure((3, 9)), text="text", text_side="left"),
     ):
@@ -178,10 +179,10 @@ def test_text_side_puts_text_on_requested_side():
 def test_add_image_pairs_handles_generators_and_odd_counts():
     deck = Deck(close_figures=True)
     figs = (_figure() for _ in range(5))
-    slides = deck.add_image_pairs(figs, titles=["p1", "p2", "p3"], captions=list("abcde"))
+    slides = deck.add_image_pairs(figs, titles=["p1", "p2", "p3"], takeaways=list("abc"))
     assert len(slides) == 3
     assert [len(_pictures(s)) for s in slides] == [2, 2, 1]
-    assert {"p3", "e"} <= set(_texts(slides[2]))
+    assert {"p3", "c"} <= set(_texts(slides[2]))
     assert plt.get_fignums() == []
 
 
@@ -223,7 +224,7 @@ def test_slides_are_listed_in_order():
 
 def test_set_image_replaces_picture_and_drops_old_image(tmp_path):
     deck = Deck(tmp_path / "d.pptx")
-    slide = deck.add_slide("image", image=Image.new("RGB", (30, 20), "red"), title="t", caption="c")
+    slide = deck.add_slide("image", image=Image.new("RGB", (30, 20), "red"), title="t", takeaway="c")
     old = slide.pictures["image"]
 
     slide.set_image(image=Image.new("RGB", (10, 40), "blue"))
@@ -241,30 +242,30 @@ def test_set_image_replaces_picture_and_drops_old_image(tmp_path):
 
 def test_empty_slots_can_be_filled_later():
     deck = Deck()
-    pair = deck.add_slide("two_images", title="later", captions=["a", "b"])
+    pair = deck.add_slide("two_images", title="later", takeaway="a")
     single = deck.add_slide("image_text", text="words")
     deck.add_slide("text", title="in between", text="x")
-    assert _pictures(pair) == [] and pair.pictures == {"left": None, "right": None}
+    assert _pictures(pair) == [] and pair.pictures == {"left_image": None, "right_image": None}
 
-    pair.set_image(right=_figure())
-    pair.set_image(left=_figure())
+    pair.set_image(right_image=_figure())
+    pair.set_image(left_image=_figure())
     left, right = pair.pictures.values()
     single.set_image(image=_figure())
     assert left.left < right.left
     assert len(_pictures(pair)) == 2 and len(_pictures(single)) == 1
 
-    pair.clear_image("left")
-    assert _pictures(pair) == [right] and pair.pictures == {"left": None, "right": right}
-    pair.set_image(right=None)  # None empties a slot, as clear_image does
-    assert pair.pictures == {"left": None, "right": None}
-    pair.set_image(left=_figure(), right=_figure())
+    pair.clear_image("left_image")
+    assert _pictures(pair) == [right] and pair.pictures == {"left_image": None, "right_image": right}
+    pair.set_image(right_image=None)  # None empties a slot, as clear_image does
+    assert pair.pictures == {"left_image": None, "right_image": None}
+    pair.set_image(left_image=_figure(), right_image=_figure())
     assert len(_pictures(pair)) == 2
     with pytest.raises(TypeError, match=r"clear_image\(\) got an unknown option 'middle'"):
         pair.clear_image("middle")
-    with pytest.raises(TypeError, match="unknown option 'middle'; this slide's image options are left, right"):
+    with pytest.raises(TypeError, match="unknown option 'middle'; this slide's image options are left_image, right_image"):
         pair.set_image(middle=_figure())
-    with pytest.raises(ValueError, match=r"set_text\(captions=\.\.\.\)"):
-        pair.set_image(captions=_figure())
+    with pytest.raises(ValueError, match=r"set_text\(takeaway=\.\.\.\)"):
+        pair.set_image(takeaway=_figure())
     with pytest.raises(TypeError, match="image options are none"):
         deck.slides[-1].set_image(image=_figure())
 
@@ -272,10 +273,10 @@ def test_empty_slots_can_be_filled_later():
 def test_replacing_one_copy_of_a_shared_image_keeps_the_other(tmp_path):
     img = Image.new("RGB", (20, 20), "red")
     deck = Deck(tmp_path / "d.pptx")
-    slide = deck.add_slide("two_images", left=img, right=img)
+    slide = deck.add_slide("two_images", left_image=img, right_image=img)
     assert len(_image_rels(slide)) == 1  # python-pptx stores the image once
 
-    slide.set_image(left=Image.new("RGB", (20, 20), "blue"))
+    slide.set_image(left_image=Image.new("RGB", (20, 20), "blue"))
     deck.save()
     (reopened,) = Presentation(tmp_path / "d.pptx").slides
     assert sorted(_color(p) for p in _pictures(reopened)) == [(0, 0, 255), (255, 0, 0)]
@@ -306,7 +307,7 @@ def _template(tmp_path):
 def test_template_reuses_layouts_and_example_placeholders(tmp_path):
     deck = Deck(template=_template(tmp_path))
     title = deck.add_slide("title", title="Results", subtitle="Batch 1")
-    image = deck.add_slide("image", image=_figure(), title="One", caption="c")
+    image = deck.add_slide("image", image=_figure(), title="One", takeaway="c")
     text = deck.add_slide("text", title="Words", text=["a", "b"])
 
     assert len(deck) == 3  # the template's example slide is gone
@@ -415,7 +416,7 @@ def test_templates_are_numbered():
     by_number = deck.add_slide(5, title="t", text=["a"])
     by_name = deck.add_slide("text", title="t", text=["a"])
     assert _texts(by_number) == _texts(by_name)
-    assert deck.add_slide(3, left=_figure()).slots == 2
+    assert deck.add_slide(3, left_image=_figure()).slots == 2
     with pytest.raises(ValueError, match="No slide template 7"):
         deck.add_slide(7)
     with pytest.raises(ValueError, match="No slide template 0"):
@@ -558,3 +559,52 @@ def _png_file(tmp_path):
     path = tmp_path / "img.png"
     path.write_bytes(_png_bytes())
     return path
+
+
+def test_two_images_takeaway_is_a_filled_outlined_box_across_the_content():
+    deck = Deck()
+    slide = deck.add_slide("two_images", left_image=_figure(), right_image=_figure(), title="Pair", takeaway="B is cooler")
+    left, right = slide.pictures.values()
+    box = slide.text_boxes["takeaway"]
+    shape = box.shape
+    assert shape.left == slide._boxes[0].left
+    assert shape.left + shape.width == slide._boxes[1].left + slide._boxes[1].width  # the whole content width
+    assert shape.top >= max(left.top + left.height, right.top + right.height)  # below both images
+    assert box.fill_color == deck.theme.takeaway_fill
+    assert (box.border_color, box.border_width, box.border_linestyle) == (deck.theme.accent_color, 0.75, "solid")
+    assert box.align == "center" and box.anchor == "middle"
+
+    box.fill_color, box.border_color = "FEF3C7", "D97706"  # kept through new text, like any box's look
+    slide.set_text(takeaway="Newer")
+    assert (box.fill_color, box.border_color, box.border_width) == ("FEF3C7", "D97706", 0.75)
+
+
+@pytest.mark.parametrize("template, options", [
+    ("image", {"image": True}),
+    ("two_images", {"left_image": True, "right_image": True}),
+    ("image_text", {"image": True, "text": "words"}),
+    ("text", {"text": ["a", "b"]}),
+    ("table", {"table": {"a": [1, 2]}}),
+])
+def test_every_content_template_takes_a_takeaway_below_the_rest(template, options):
+    deck = Deck()
+    options = {k: _figure() if v is True else v for k, v in options.items()}
+    bare = deck.add_slide(template, title="T", **options)
+    slide = deck.add_slide(template, title="T", takeaway="So what", **options)
+    box = slide.text_boxes["takeaway"]
+    assert list(slide.text_boxes)[-1] == "takeaway"  # last in reading order
+    assert (box.fill_color, box.border_color, box.border_width) == ("EFF6FF", deck.theme.accent_color, 0.75)
+    assert box.height == pytest.approx(0.55)
+    others = [s for s in slide.shapes if s.shape_id != box.shape.shape_id and s.top > Inches(1.3)]  # below the title
+    assert others and all(s.top + s.height <= box.shape.top for s in others)
+    slide.set_text(takeaway=None)  # the rest takes its room back
+    assert sorted((s.left, s.top, s.width, s.height) for s in slide.shapes) == \
+        sorted((s.left, s.top, s.width, s.height) for s in bare.shapes)
+
+
+def test_an_empty_takeaway_placeholder_has_no_fill_or_border():
+    slide = Deck(placeholders=True).add_slide("text")
+    (ph,) = [p for p in slide.placeholders if p.top > Inches(5)]
+    assert ph._element.spPr.find(qn("a:solidFill")) is None and ph._element.spPr.find(qn("a:ln")) is None
+    slide.set_text(takeaway="Now filled")
+    assert slide.text_boxes["takeaway"].fill_color == "EFF6FF"

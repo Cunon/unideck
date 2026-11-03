@@ -23,9 +23,9 @@ def _picture():
 
 def test_set_text_replaces_text_in_place():
     deck = Deck()
-    slide = deck.add_slide("image", image=_picture(), title="Old", caption="old caption")
+    slide = deck.add_slide("image", image=_picture(), title="Old", takeaway="old takeaway")
     order = [s.shape_id for s in slide.shapes]
-    slide.set_text(title=Rich("New ", Span("title", italic=True)), caption=md("**new**"), notes="hi")
+    slide.set_text(title=Rich("New ", Span("title", italic=True)), takeaway=md("**new**"), notes="hi")
     assert _texts(slide) == ["New title", "new"]
     title = slide.shapes[0]
     assert title.text_frame.paragraphs[0].runs[1].font.italic and title.text_frame.paragraphs[0].runs[0].font.bold
@@ -46,9 +46,12 @@ def test_set_text_none_removes_and_room_allows_adding_back():
     title.set_text(subtitle="added")
     assert _texts(title) == ["Big", "added"]
 
-    pair = deck.add_slide("two_images", captions=["L", None])
-    pair.set_text(captions=["L2", "R2"])
-    assert _texts(pair) == ["L2", "R2"]
+    pair = deck.add_slide("two_images", left_image=_picture(), takeaway="K")
+    full = pair.images["left_image"].height
+    pair.set_text(takeaway=None)
+    assert _texts(pair) == [] and pair.images["left_image"].height > full  # the images take its room
+    pair.set_text(takeaway="K2")
+    assert _texts(pair) == ["K2"] and pair.images["left_image"].height == full
 
 
 def test_slides_can_start_empty_and_be_filled_later():
@@ -69,7 +72,7 @@ def test_slides_can_start_empty_and_be_filled_later():
 
     table = deck.add_slide("table")
     assert not any(s.has_table for s in table.shapes)
-    table.set_table(data={"a": [1]})
+    table.set_table(table={"a": [1]})
     assert sum(s.has_table for s in table.shapes) == 1
 
 
@@ -108,8 +111,8 @@ def _geometry(slide):
 
 
 LATE_FILLS = [
-    ("image", {"image": True}, {"title": "T", "caption": "C"}),
-    ("two_images", {"left": True, "right": True}, {"title": "T", "captions": ["L", "R"]}),
+    ("image", {"image": True}, {"title": "T", "takeaway": "C"}),
+    ("two_images", {"left_image": True, "right_image": True}, {"title": "T", "takeaway": "K"}),
     ("image_text", {"image": True}, {"title": "T", "text": "B"}),
     ("text", {}, {"title": "T", "text": "B"}),
     ("table", {}, {"title": "T"}),
@@ -120,7 +123,7 @@ LATE_FILLS = [
 @pytest.mark.parametrize("template, images, text", LATE_FILLS)
 def test_filling_a_slide_later_matches_making_it_whole(template, images, text):
     pictures = {name: _picture() for name in images}
-    table = {"data": {"a": [1]}} if template == "table" else {}
+    table = {"table": {"a": [1]}} if template == "table" else {}
     deck = Deck()
     whole = deck.add_slide(template, **pictures, **table, **text)
     late = deck.add_slide(template, **pictures)
@@ -131,13 +134,13 @@ def test_filling_a_slide_later_matches_making_it_whole(template, images, text):
     assert _texts(late) and sorted(_texts(late)) == sorted(_texts(whole))
 
 
-def test_removing_a_title_or_caption_gives_the_room_back():
+def test_removing_a_title_or_takeaway_gives_the_room_back():
     deck = Deck()
     plain = deck.add_slide("image", image=_picture())
-    slide = deck.add_slide("image", image=_picture(), title="T", caption="C")
-    slide.set_text(title=None, caption=None)
+    slide = deck.add_slide("image", image=_picture(), title="T", takeaway="C")
+    slide.set_text(title=None, takeaway=None)
     assert _geometry(slide) == _geometry(plain)  # the title's accent rule went with it
-    slide.set_text(title="T", caption="C")
+    slide.set_text(title="T", takeaway="C")
     assert _texts(slide) == ["T", "C"]
 
 
@@ -160,7 +163,7 @@ def test_late_title_moves_tables_and_your_own_regions():
     late.set_text(title="T")
     assert _geometry(late) == _geometry(whole)
 
-    table = deck.add_slide("table", data={"a": [1]})
+    table = deck.add_slide("table", table={"a": [1]})
     top = next(s for s in table.shapes if s.has_table).top
     table.set_text(title="T")
     assert next(s for s in table.shapes if s.has_table).top > top
@@ -197,7 +200,7 @@ def test_a_template_deck_takes_any_text_later_and_back_again(tmp_path):
 
     slide = deck.add_slide("image", image=_picture())
     before = slide.images["image"].height
-    slide.set_text(title="T", caption="C")
+    slide.set_text(title="T", takeaway="C")
     assert _texts(slide) == ["T", "C"] and slide.images["image"].height < before
 
     # A title put back must not share an id with what was added meanwhile.
@@ -298,10 +301,10 @@ def _kinds(slide):
 @pytest.mark.parametrize("template, kinds", [
     ("title", ["subTitle", "title"]),
     ("image", ["body", "pic", "title"]),
-    ("two_images", ["body", "body", "pic", "pic", "title"]),
-    ("image_text", ["body", "pic", "title"]),
-    ("text", ["body", "title"]),
-    ("table", ["obj", "title"]),
+    ("two_images", ["body", "pic", "pic", "title"]),
+    ("image_text", ["body", "body", "pic", "title"]),
+    ("text", ["body", "body", "title"]),
+    ("table", ["body", "obj", "title"]),
 ])
 def test_placeholders_go_in_what_is_empty_and_fill_in(template, kinds, tmp_path):
     deck = Deck(placeholders=True)
@@ -313,10 +316,10 @@ def test_placeholders_go_in_what_is_empty_and_fill_in(template, kinds, tmp_path)
     if template in ("image_text", "text"):
         text["text"] = "B"
     slide.set_text(**text)
-    images = {"image": ["image"], "two_images": ["left", "right"], "image_text": ["image"]}.get(template, [])
+    images = {"image": ["image"], "two_images": ["left_image", "right_image"], "image_text": ["image"]}.get(template, [])
     slide.set_image(**{name: _picture() for name in images})
     if template == "table":
-        slide.set_table(data={"a": [1]})
+        slide.set_table(table={"a": [1]})
     assert sorted(_texts(slide))[0] in ("B", "T") and "T" in _texts(slide)
     assert not {"pic", "obj"} & set(_kinds(slide))
 
@@ -336,21 +339,21 @@ def test_placeholders_go_in_what_is_empty_and_fill_in(template, kinds, tmp_path)
 def test_placeholders_keep_the_room_and_look_of_what_they_stand_for():
     deck = Deck(placeholders=True)
     empty = deck.add_slide("image")
-    whole = deck.add_slide("image", image=_picture(), title="T", caption="C", placeholders=False)
+    whole = deck.add_slide("image", image=_picture(), title="T", takeaway="C", placeholders=False)
     by_kind = {p._element.ph.get("type"): p for p in empty.placeholders}
     assert by_kind["title"].top == whole.text_boxes["title"].shape.top
-    assert by_kind["body"].top == whole.text_boxes["caption"].shape.top
+    assert by_kind["body"].top == whole.text_boxes["takeaway"].shape.top
     look = by_kind["title"]._element.txBody.find(qn("a:lstStyle")).find(qn("a:lvl1pPr")).find(qn("a:defRPr"))
     assert look.get("sz") == "3200" and look.get("b") == "1" and look.getparent().get("algn") == "l"
 
-    empty.set_text(title="T", caption="C")
+    empty.set_text(title="T", takeaway="C")
     empty.set_image(image=_picture())
     assert _geometry(empty) == _geometry(whole)
 
 
 def test_add_slide_overrides_the_decks_placeholders_setting():
     assert list(Deck(placeholders=True).add_slide("text", placeholders=False).placeholders) == []
-    assert _kinds(Deck().add_slide("text", placeholders=True)) == ["body", "title"]
+    assert _kinds(Deck().add_slide("text", placeholders=True)) == ["body", "body", "title"]
     assert list(Deck().add_slide("text").placeholders) == []
 
 

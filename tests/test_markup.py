@@ -98,7 +98,7 @@ def test_code_uses_the_theme_code_style():
 
 def test_deck_markdown_reads_every_plain_string_but_not_spans():
     deck = Deck()  # markdown=True is the default
-    slide = deck.add_slide("image", title="A *b*", caption="**c**")
+    slide = deck.add_slide("image", title="A *b*", takeaway="**c**")
     title, caption = [s for s in slide.shapes if s.has_text_frame and s.text_frame.text]
     assert title.text_frame.paragraphs[0].runs[1].font.italic
     assert caption.text_frame.paragraphs[0].runs[0].font.bold

@@ -683,7 +683,7 @@ def found_shapes(slide):
 
 
 class TextBoxShape(_ShapeView):
-    """A text box on a slide (its title, text, a caption, ...), whose
+    """A text box on a slide (its title, text, takeaway, ...), whose
     attributes read and change its formatting, position and size.
 
     Get one from :attr:`Slide.text_boxes`, by the slide template's option
@@ -732,8 +732,7 @@ class TextBoxShape(_ShapeView):
     width, height : float or None
         The box's size, in inches.
     name : str
-        The text option, e.g. "title" or "text"; "captions[0]" and
-        "captions[1]" for the captions of a "two_images" slide. Read only.
+        The text option, e.g. "title", "text" or "takeaway". Read only.
     text : str or None
         The text, as plain text, or None while there's none. Read only;
         change it with :meth:`Slide.set_text`.
@@ -798,7 +797,7 @@ class TextBoxShape(_ShapeView):
     ``tb.fill_color = None``
     ``tb.margin, tb.line_spacing, tb.space_after = 0.2, 1.15, 6``
     ``tb.top, tb.height = 1.5, 4   # inches``
-    ``slide.text_boxes["captions", 1].italic = True``
+    ``slide.text_boxes["takeaway"].fill_color = "FEF3C7"``
     """
 
     font = _run_format(_read_font, _write_font, _check_style("font"), refit=True, doc="""
@@ -887,10 +886,8 @@ class TextBoxShape(_ShapeView):
 
     @property
     def name(self) -> str:
-        """The text option, e.g. "title", or "captions[0]" for the first
-        caption of a "two_images" slide."""
-        key = self._key
-        return f"{key[0]}[{key[1]}]" if isinstance(key, tuple) else key
+        """The text option, e.g. "title" or "takeaway"."""
+        return self._key
 
     def _made_shape(self):
         spot = self._slide._spots.get(self._key)
@@ -947,7 +944,7 @@ class ImageShape(_ShapeView):
         The border's dash style: "solid", "dot", "square_dot", "dash",
         "dash_dot", "long_dash", "long_dash_dot" or "long_dash_dot_dot".
     name : str
-        The slot's image option name, e.g. "image" or "left". Read only.
+        The slot's image option name, e.g. "image" or "left_image". Read only.
     slot : int
         The slot's number: the template's image options in order, from 0.
         Read only.
@@ -1143,7 +1140,7 @@ class ImageShape(_ShapeView):
 
     @property
     def name(self) -> str:
-        """The slot's image option name, e.g. "image" or "left"; on a slide
+        """The slot's image option name, e.g. "image" or "left_image"; on a slide
         unideck didn't make, "image", "image_2", ... in reading order."""
         return self._name if self._name is not None else self._key
 

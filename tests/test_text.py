@@ -31,7 +31,7 @@ def test_span_formats_part_of_a_line():
     assert hot.font.size == plain.font.size == Pt(deck.theme.body_size)
 
 
-def test_spans_and_rich_work_as_bullets_titles_and_captions():
+def test_spans_and_rich_work_as_bullets_titles_and_takeaways():
     deck = Deck()
     slide = deck.add_slide("text", title=Rich("EGT ", Span("review", italic=True)), text=[
         Rich("a ", Span("b", underline=True)),
@@ -46,7 +46,7 @@ def test_spans_and_rich_work_as_bullets_titles_and_captions():
     assert sub.runs[0].font.size == Pt(11)  # a set size is kept as given at any level
     assert plain.runs[0].font.size == Pt(deck.theme.body_size)
 
-    pair = deck.add_slide("two_images", captions=[Span("left", bold=True), None])
+    pair = deck.add_slide("two_images", takeaway=Span("left", bold=True))
     assert _runs(_body(pair))[0].font.bold
 
 
@@ -119,12 +119,12 @@ def test_spans_can_use_named_styles_and_override_them():
 
 
 def test_builtin_style_names_can_be_restyled():
-    theme = Theme(styles={"caption": TextStyle(italic=True), "title": TextStyle(font="Georgia", align="center")})
+    theme = Theme(styles={"takeaway": TextStyle(italic=True), "title": TextStyle(font="Georgia", align="center")})
     deck = Deck(theme=theme)
-    slide = deck.add_slide("image", title="T", caption="cap")
-    title, caption = _boxes(slide)
-    (cap,) = _runs(caption)
-    assert cap.font.italic and cap.font.size == Pt(theme.caption_size)  # laid over the built-in
+    slide = deck.add_slide("image", title="T", takeaway="cap")
+    title, takeaway = _boxes(slide)
+    (cap,) = _runs(takeaway)
+    assert cap.font.italic and cap.font.size == Pt(theme.body_size)  # laid over the built-in
     assert _runs(title)[0].font.name == "Georgia" and _runs(title)[0].font.bold
     rule = next(s for s in slide.shapes if not s.has_text_frame or not s.text_frame.text)
     assert abs((rule.left + rule.width / 2) - deck.prs.slide_width / 2) < Inches(0.01)  # under a centered title

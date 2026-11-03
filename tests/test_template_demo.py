@@ -33,11 +33,11 @@ def demo(monkeypatch):
 
 @pytest.mark.parametrize("template, text, pictures, tables", [
     ("title", ["title (title template)", "subtitle"], [], []),
-    ("image", ["title (image template)", "caption"], ["image"], []),
-    ("two_images", ["title (two_images template)", "captions[0]", "captions[1]"], ["left", "right"], []),
-    ("image_text", ["title (image_text template)", "text"], ["image"], []),
-    ("text", ["title (text template)", "text"], [], []),
-    ("table", ["title (table template)"], [], ["data"]),
+    ("image", ["title (image template)", "takeaway"], ["image"], []),
+    ("two_images", ["title (two_images template)", "takeaway"], ["left_image", "right_image"], []),
+    ("image_text", ["title (image_text template)", "text", "takeaway"], ["image"], []),
+    ("text", ["title (text template)", "text", "takeaway"], [], []),
+    ("table", ["title (table template)", "takeaway"], [], ["table"]),
 ])
 def test_built_in_templates_show_all_their_objects(demo, template, text, pictures, tables):
     Deck().render_template(template)
@@ -64,8 +64,8 @@ def test_copied_template_shows_its_options(demo):
 
 def test_sample_images_fill_their_slots(demo):
     Deck().render_template("image")
-    # The slot of a slide with a title and a caption, as the demo has.
-    slot = Deck().add_slide("image", title="T", caption="C")._boxes[0]
+    # The slot of a slide with a title and a takeaway, as the demo has.
+    slot = Deck().add_slide("image", title="T", takeaway="C")._boxes[0]
     width, height = demo[0]["pictures"][0][2:]
     assert width == pytest.approx(slot.width, rel=0.002)  # to the sample's pixels
     assert height == pytest.approx(slot.height, rel=0.002)

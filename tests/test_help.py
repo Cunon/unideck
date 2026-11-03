@@ -17,7 +17,7 @@ def test_overview_lists_every_public_method(capsys):
             assert name in out
     assert "THIS DECK" in out
     assert "Other" not in out  # every method is in a category
-    assert "'image_text'  text, image, title, text_side, image_fraction, font_size" in out
+    assert "'image_text'  text, image, title, takeaway, text_side, image_fraction" in out
 
 
 def test_overview_numbers_the_decks_templates(capsys):
@@ -96,7 +96,7 @@ def test_template_topic_lists_its_options(capsys, topic):
     Deck().help(topic)
     out = capsys.readouterr().out
     assert "Slide template 4 or 'image_text'" in out
-    assert "deck.add_slide('image_text', text=None, image=None, title=None, text_side='right'," in out
+    assert "deck.add_slide('image_text', text=None, image=None, title=None, takeaway=None," in out
     assert "image_fraction:" in out and "THIS SLIDE" not in out
 
 

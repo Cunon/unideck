@@ -394,7 +394,7 @@ for i, text in enumerate(["`slide_template` → its template's name", "`slots` �
                           "`pptx` → the python-pptx slide (and any of its attributes)"]):
     box(sl, 0.5, 4.75 + i * 0.6, 3.45, 0.5, text, fill=WHITE, line=RULE, size=10.5, align="left", radius=0.2)
 label(sl, 9.4, 1.55, 3.4, 0.35, "**Change it: methods**", size=13, color=cb)
-methods = ["`set_text(title=, text=, notes=, …)`", "`set_image(image=, left=, …, alt_text=)`",
+methods = ["`set_text(title=, text=, notes=, …)`", "`set_image(image=, left_image=, …, alt_text=)`",
            '`clear_image("image")`', "`set_table(stats=new_df)`", "`show()` · `render()` → picture",
            "`help()` → options and values"]
 for i, text in enumerate(methods):
@@ -727,7 +727,7 @@ lay, layp = FAM["layout"][:2]
 fm, fmp = FAM["format"][:2]
 label(sl, 9.2, 1.55, 3.6, 0.35, "**Goes into**", size=13, color=lay)
 dests = [('`TableSlot("stats", …)`\nregion → `stats=data`', layp, lay),
-         ('the built-in "table" slide\n`data=data`', cbp, cb),
+         ('the built-in "table" slide\n`table=data`', cbp, cb),
          ("`slide.set_table(stats=new)`\nkeeps the formatting", cbp, cb)]
 for i, (text, fill, ln) in enumerate(dests):
     y = 1.98 + i * 0.95
@@ -760,7 +760,7 @@ for i, text in enumerate(["→ (PNG bytes, (width, height))", "`Deck(dpi=…)` s
 label(sl, 9.2, 1.55, 3.6, 0.35, "**Goes into**", size=13, color=lay)
 dests = [('`ImageSlot("chart", …)`\nregion → `chart=fig`', layp, lay),
          ("`slide.set_image(image=fig)`", cbp, cb),
-         ("`deck.add_image_pairs(figs,\ntitles=, captions=)`", cbp, cb)]
+         ("`deck.add_image_pairs(figs,\ntitles=, takeaways=)`", cbp, cb)]
 for i, (text, fill, ln) in enumerate(dests):
     y = 1.98 + i * 0.95
     box(sl, 9.2, y, 3.63, 0.8, text, fill=fill, line=ln, size=11, radius=0.15)
@@ -853,11 +853,11 @@ box(sl, 0.5, 1.6, W, 0.75, "**Theme**(font=, title_size=, body_size=, …, accen
 line(sl, 0.5 + W / 2, 2.35, 0.5 + W / 2, 2.62, L, 1.75)
 box(sl, 0.5, 2.62, W, 1.72, "", fill=LP, line=L, radius=0.06)
 label(sl, 0.62, 2.66, W - 0.2, 0.32, "**Named styles**, each one a `TextStyle`", size=11)
-built = ["title", "title_slide", "subtitle", "body", "caption", "code", "table", "table_header"]
+built = ["title", "title_slide", "subtitle", "body", "caption", "takeaway", "code", "table", "table_header"]
 for i, n in enumerate(built):
-    x = 0.65 + (i % 4) * 1.66
-    yy = 3.03 + (i // 4) * 0.45
-    box(sl, x, yy, 1.55, 0.36, f"`{n}`", fill=WHITE, line=L, size=10, radius=0.3, margin=0.01)
+    x = 0.65 + (i % 5) * 1.31
+    yy = 3.03 + (i // 5) * 0.45
+    box(sl, x, yy, 1.22, 0.36, f"`{n}`", fill=WHITE, line=L, size=10, radius=0.3, margin=0.01)
 box(sl, 0.65, 3.93, W - 0.3, 0.33, '+ your own:  `styles={"hot": TextStyle(color="DC2626", bold=True)}`', fill=WHITE,
     line=L, size=10, radius=0.3, dash=True, margin=0.01)
 line(sl, 0.5 + W / 2, 4.34, 0.5 + W / 2, 4.6, L, 1.75)

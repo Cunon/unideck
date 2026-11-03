@@ -639,7 +639,7 @@ class TableShape:
     """A table on a slide, whose attributes read and change its formatting.
 
     Get one from :attr:`Slide.tables`, by the slide template's option name:
-    ``slide.tables["data"]`` on a "table" slide. Reading an attribute reads
+    ``slide.tables["table"]`` on a "table" slide. Reading an attribute reads
     the table on the slide; setting one changes it there at once.
 
     Attributes
@@ -678,7 +678,7 @@ class TableShape:
     has_header : bool
         Whether the first row is a header. Read only.
     name : str
-        The table option, e.g. "data". Read only.
+        The table option, e.g. "table". Read only.
     shape : python-pptx GraphicFrame or None
         The shape holding the table, or None while there's no table. Read only.
     table : python-pptx Table or None
@@ -718,7 +718,7 @@ class TableShape:
 
     Examples
     --------
-    ``t = slide.tables["data"]``
+    ``t = slide.tables["table"]``
     ``t.header_fill, t.band_color = "1E3A8A", "EFF6FF"``
     ``t.grid = "all"``
     ``t.column_widths = [3, 1.5, 1.5]``

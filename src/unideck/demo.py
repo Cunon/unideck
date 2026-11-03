@@ -22,13 +22,11 @@ def fill_demo(slide, image_names: Sequence[str]) -> None:
     kind of template, and a PowerPoint layout lacking, say, a subtitle."""
     text = {}
     for key in slide._spots:
-        if isinstance(key, tuple):  # ("captions", 0): one of a list
-            text.setdefault(key[0], []).append(Span(f"{key[0]}[{key[1]}]"))
-        elif key == "title":
+        if key == "title":
             text[key] = Span(f"title ({slide.slide_template} template)")
         else:
             text[key] = Span(str(key))
-    slide.set_text(**text)  # first: a title or caption changes the room left for images
+    slide.set_text(**text)  # first: a title or takeaway changes the room left for images
     for box in slide.text_boxes.values():
         box.border_color = _OUTLINE
         box.border_width = 0.75

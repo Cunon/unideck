@@ -17,7 +17,7 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.shapes import MSO_SHAPE, PP_PLACEHOLDER
 from pptx.enum.text import MSO_ANCHOR, PP_ALIGN
-from pptx.util import Emu, Inches
+from pptx.util import Emu, Inches, Pt
 
 from pptx.oxml import parse_xml
 from pptx.oxml.ns import nsdecls, qn
@@ -43,7 +43,8 @@ _MARGIN = Inches(0.5)
 _GAP = Inches(0.3)
 _TITLE_TOP = Inches(0.35)
 _TITLE_HEIGHT = Inches(0.9)
-_CAPTION_HEIGHT = Inches(0.45)
+_TAKEAWAY_HEIGHT = Inches(0.55)  # a line of body text
+_TAKEAWAY_BORDER = 0.75  # points
 _PREVIEW_WIDTH = 960  # pixels
 _OVERFLOW = ("warn", "shrink", "ignore")
 # Autofit steps for overflow="shrink", largest first: (font scale, line spacing cut).
@@ -138,7 +139,7 @@ class Slide:
         # less images (the slots hold those, and figures shouldn't be kept).
         self._template = None
         self._options: Dict = {}
-        # Where each text option went, for set_text: {"title": spot, ("captions", 0): spot, ...}.
+        # Where each text option went, for set_text: {"title": spot, "takeaway": spot, ...}.
         self._spots: Dict = {}
         # What was set through text_boxes and images, by spot key and by slot,
         # to set again on the shapes that replace theirs.
@@ -146,7 +147,7 @@ class Slide:
         self._image_formats: List[Dict] = [{} for _ in self._boxes]
         self._fits = ["contain"] * len(self._boxes)  # how each slot's picture fills it (ImageShape.fit)
         self._crops = [NO_CROP] * len(self._boxes)  # what's cut off each slot's picture first
-        # Where each table option went ({"data": spot}; each spot's box is its
+        # Where each table option went ({"table": spot}; each spot's box is its
         # region), what was set through slide.tables, and each table's lines.
         self._tables: Dict = {}
         self._table_formats: Dict = {}
@@ -166,8 +167,7 @@ class Slide:
         ``font_size``, ``font_color``, ``bold``, ``italic``, ``underline``,
         ``align``, ``anchor``, ``fill_color``, ``border_color``,
         ``border_width`` and ``border_linestyle``. Names are the template's
-        text options ("title", "text", "caption", ...); the captions of a
-        "two_images" slide are ``("captions", 0)`` and ``("captions", 1)``.
+        text options ("title", "text", "takeaway", ...).
         Options given no text are listed too, and take what's set on them
         when :meth:`set_text` adds text.
 
@@ -195,7 +195,7 @@ class Slide:
         ``border_width`` and ``border_linestyle``. Empty slots are listed
         too, and give their place, fit, crop and border to the picture
         :meth:`set_image` puts there. Names are the template's image
-        options ("image", "left", "right", ...).
+        options ("image", "left_image", "right_image", ...).
 
         On a slide unideck didn't make (one kept by
         :meth:`Deck.from_presentation`), they're its pictures and picture
@@ -212,7 +212,7 @@ class Slide:
     def tables(self) -> Dict[str, TableShape]:
         """The slide's tables as :class:`TableShape` objects, by option name.
 
-        A "table" slide's table is ``tables["data"]``, and a
+        A "table" slide's table is ``tables["table"]``, and a
         :class:`TableSlot`'s goes by its name. Their attributes read and
         change the table's formatting (``header_fill``, ``band_color``,
         ``grid``, ``column_widths``, ...), and ``cell(r, c)``, ``row(r)``,
@@ -224,7 +224,7 @@ class Slide:
         :meth:`Deck.from_presentation`), they're its tables, named "table",
         "table_2", ... top to bottom, then left to right.
 
-        ``slide.tables["data"].header_fill = "1E3A8A"``
+        ``slide.tables["table"].header_fill = "1E3A8A"``
         """
         if self._template is None:
             return found_tables(self)
@@ -233,7 +233,7 @@ class Slide:
     def set_table(self, **tables) -> None:
         """Replace tables' data, by the option names of the slide's template.
 
-        ``slide.set_table(data=new_df)`` puts the new data in the table's
+        ``slide.set_table(table=new_df)`` puts the new data in the table's
         place, formatted as the old table was (see :class:`TableShape`).
         A value is a :class:`Table`, or anything a Table takes; None removes
         the table, and a table left out when the slide was made can be added.
@@ -285,7 +285,7 @@ class Slide:
     def set_image(self, *, alt_text: Union[str, Dict[str, str], None] = None, **images) -> None:
         """Change the slide's images, by the option names of its template.
 
-        ``slide.set_image(left=a, right=b)`` puts each image in its option's
+        ``slide.set_image(left_image=a, right_image=b)`` puts each image in its option's
         slot, replacing any picture already there; None empties the slot.
         A new picture is cropped and fitted to its slot as the slot's
         ``crop_*`` and ``fit`` say (see :attr:`images`; scaled to fit
@@ -333,7 +333,7 @@ class Slide:
         if self._template is None:
             raise TypeError(f"{method}() got {name!r}, but this slide wasn't made with add_slide, so it has no "
                             "image slots; change its pictures through slide.pptx")
-        if name == "notes" or name in self._spots or any(isinstance(k, tuple) and k[0] == name for k in self._spots):
+        if name == "notes" or name in self._spots:
             raise ValueError(f"{name!r} is text; use slide.set_text({name}=...)")
         if name in self._tables:
             raise ValueError(f"{name!r} is a table; use slide.set_table({name}=...)")
@@ -357,7 +357,7 @@ class Slide:
     def clear_image(self, name: str) -> None:
         """Remove the picture of image option ``name``, leaving its slot empty.
 
-        ``slide.clear_image("right")`` does what ``slide.set_image(right=None)``
+        ``slide.clear_image("right_image")`` does what ``slide.set_image(right_image=None)``
         does. The slot keeps its place, fit, crop and border for the picture
         that fills it next.
         """
@@ -388,24 +388,16 @@ class Slide:
         text, styled as when the slide was made; None removes it, and
         ``notes`` sets the speaker notes. Any text the slide was made without
         can be added, and what's removed can come back. Adding or removing a
-        title or caption moves the rest of the slide, to where it would be
+        title or takeaway moves the rest of the slide, to where it would be
         had the slide been made that way; what you moved through
         :attr:`text_boxes` or :attr:`images` stays where you put it. On a
         slide with a PowerPoint template, a title or subtitle needs a
         placeholder for it on the slide's layout.
         """
-        writes = []
-        for name, value in options.items():
-            if name == "notes":
-                continue
-            if name == "captions":
-                values = list(value) if value is not None else [None, None]
-                writes += [(("captions", i), v) for i, v in enumerate(values)]
-            else:
-                writes.append((name, value))
+        writes = [(name, value) for name, value in options.items() if name != "notes"]
         for key, _ in writes:
             if key not in self._spots:
-                self._no_text_option(key[0] if isinstance(key, tuple) else key)
+                self._no_text_option(key)
 
         laid = self._laid_out(dict(writes))  # no room for a change fails before anything changes
 
@@ -422,7 +414,7 @@ class Slide:
             if value is None:
                 self._options.pop(name, None)
             else:
-                self._options[name] = list(value) if name == "captions" else value
+                self._options[name] = value
         changed += self._move_to(laid)
         self._deck._fit_text(self.pptx, changed, self._index)
         self._sync_prompts()
@@ -441,8 +433,7 @@ class Slide:
             return key in self._spots and self._spots[key].shape is not None
 
         place, areas, _ = self._layout
-        captioned = any(present(key) for key in self._spots if key == "caption" or isinstance(key, tuple))
-        return place(areas[present("title")], captioned)
+        return place(areas[present("title")], present("takeaway"))
 
     def _move_to(self, laid: Optional[Dict]) -> List:
         """Move the slide's contents to the boxes ``laid`` (see
@@ -512,7 +503,7 @@ class Slide:
         return next((i for i, s in enumerate(self._deck._slides) if s is self), None)
 
     def _no_text_option(self, name: str):
-        text = sorted({k[0] if isinstance(k, tuple) else k for k in self._spots} | {"notes"})
+        text = sorted({*self._spots, "notes"})
         if self._template is None:
             raise TypeError(f"set_text() got {name!r}, but this slide wasn't made with add_slide, so only its "
                             "notes can be set; change its text through slide.pptx")
@@ -611,7 +602,7 @@ class Deck:
         :class:`SlideTemplate` layouts of your own to register, as if passed
         to :meth:`add_slide_template` in order.
     markdown:
-        Read every plain string of slide text (titles and captions too) as
+        Read every plain string of slide text (titles and takeaways too) as
         Markdown, as if wrapped in :func:`md` (default True). Text in a
         :class:`Span` or :class:`Rich` is always taken as is, and
         ``markdown=False`` takes plain strings as is too. Can be changed
@@ -621,7 +612,7 @@ class Deck:
         placeholder, which shows "Click to add text" (or picture or table
         icons) while editing but nothing in a slide show, a PDF or
         :meth:`render`; text typed into one takes the element's look. Room
-        is kept for every title and caption, so they don't move anything when
+        is kept for every title and takeaway, so they don't move anything when
         filled in. :meth:`add_slide` takes ``placeholders=`` for one slide.
     template_text:
         With a template, put each slide's body text into the layout's
@@ -631,7 +622,7 @@ class Deck:
         moved beside the image) and the first text box in the "body" style
         of a :class:`SlideTemplate`. ``font_size`` and a text box's ``size`` and
         ``align`` still apply. Text in another style (``text_style=...``),
-        captions and further text boxes keep the theme's look. Plain
+        takeaways and further text boxes keep the theme's look. Plain
         strings stay paragraphs and lists stay bullets. Can be changed
         later through the attribute of the same name.
     overflow:
@@ -749,6 +740,7 @@ class Deck:
         self._spots: Dict = {}  # the text spots of the slide being made
         self._layout = None  # and its layout (see Slide._layout)
         self._tables: Dict = {}  # and its table spots
+        self._last_text = None  # and its takeaway, made by _finish (see _place)
         self.prs = prs
         self._templated = templated
         self._prototypes = _take_prototypes(prs, remove=not keep_slides) if templated else {}
@@ -776,19 +768,24 @@ class Deck:
         takes ``title`` and ``notes`` (speaker notes). Where a template takes an
         image, None (the default) leaves its slot empty for
         :meth:`Slide.set_image`; text and tables left out, titles and
-        captions too, can be filled in with :meth:`Slide.set_text` and
+        takeaways too, can be filled in with :meth:`Slide.set_text` and
         :meth:`Slide.set_table`, so ``deck.add_slide("text")`` makes an empty
         slide. ``placeholders`` says whether what's left empty gets a native
         PowerPoint placeholder, overriding the deck's setting (see
         :class:`Deck`). ``text`` is a string (newlines start
         paragraphs) or a list of bullet points; nested lists become
-        sub-bullets. Wherever text goes (titles and captions too), plain
+        sub-bullets. Wherever text goes (titles and takeaways too), plain
         strings are read as Markdown (unless the deck was made with
         ``markdown=False``), and a :class:`Span` or :class:`Rich` formats
         part of it, taken as is.
 
         ``deck.help("image_text")`` (or ``deck.help(4)``) prints one template's
         options in full, and ``slide.help()`` those of a slide already made.
+
+        Every template but "title" also takes a ``takeaway``: the slide's
+        point, in a box across the content area below the rest, filled with
+        the theme's ``takeaway_fill`` and thinly outlined in its
+        ``accent_color``. Left out, the rest of the slide takes its room.
 
         Templates
         ---------
@@ -798,12 +795,10 @@ class Deck:
             title layout's placeholders instead and take the template's
             styling.
         2, image:
-            One ``image`` filling the slide below the title, with an optional
-            ``caption``.
+            One ``image`` filling the slide below the title.
         3, two_images:
-            ``left`` and ``right`` images side by side, each scaled to fit
-            half the slide (slot 0 is left, 1 is right). ``captions`` is a
-            ``(left, right)`` pair of strings or Nones.
+            ``left_image`` and ``right_image`` side by side, each scaled to
+            fit half the slide (slot 0 is left, 1 is right).
         4, image_text:
             One large ``image`` with ``text`` beside it.
             ``text_side`` is "right" (default) or "left"; ``image_fraction``
@@ -814,10 +809,10 @@ class Deck:
             A full-width block of ``text`` below the title;
             ``text_style`` and ``font_size`` change the text's look.
         6, table:
-            A table of ``data`` (a :class:`Table`, a pandas
+            A ``table`` (a :class:`Table`, a pandas
             DataFrame, a dict of columns, a list of rows, ...) across the
             slide below the title; ``font_size`` changes its text size.
-            ``slide.tables["data"]`` formats it.
+            ``slide.tables["table"]`` formats it.
         7 and up:
             Templates of your own, in the order they were added with
             :meth:`add_slide_template`; see :class:`SlideTemplate`.
@@ -825,12 +820,12 @@ class Deck:
         Examples
         --------
         ``deck.add_slide("title", title="Results", subtitle="Batch 7")``
-        ``deck.add_slide("image", image=fig, title="EGT", caption="Engine A")``
-        ``deck.add_slide("two_images", left=a, right=b, captions=["A", "B"])``
+        ``deck.add_slide("image", image=fig, title="EGT", takeaway="Engine A peaks at 718 °C")``
+        ``deck.add_slide("two_images", left_image=a, right_image=b, takeaway="B runs 30 °C cooler")``
         ``deck.add_slide("image_text", image=fig, text=["Peak 718 °C"])``
         ``deck.add_slide("text", title="Takeaways", text=["Stable", "Quiet"])``
         ``deck.add_slide(5, title="Takeaways", text=["Stable", "Quiet"])``
-        ``deck.add_slide("table", title="Peak EGT", data=df)``
+        ``deck.add_slide("table", title="Peak EGT", table=df)``
         """
         build = self._find_template(template)
         sig = inspect.signature(build)
@@ -937,7 +932,7 @@ class Deck:
         *,
         image: Optional[ImageLike] = None,
         title: Optional[TextLike] = None,
-        caption: Optional[TextLike] = None,
+        takeaway: Optional[TextLike] = None,
         notes: Optional[str] = None,
     ) -> Slide:
         """One image filling the slide below the title.
@@ -949,68 +944,54 @@ class Deck:
             for :meth:`Slide.set_image`.
         title:
             The slide title.
-        caption:
-            A line of muted text under the image.
+        takeaway:
+            The slide's point, in a box across the content area below the
+            rest (see :class:`Deck`). Left out, the rest takes its room.
         notes:
             Speaker notes.
         """
         slide = self._new_slide()
         content = self._content_box(slide, title)
 
-        def place(content, captioned):
-            caption_h = _CAPTION_HEIGHT if captioned else 0
-            slot = _Box(content.left, content.top, content.width, content.height - caption_h)
-            return {0: slot, "caption": _Box(slot.left, slot.bottom, slot.width, _CAPTION_HEIGHT)}
-
-        boxes = self._place(place, content, bool(caption))
-        self._text("caption", caption, lambda t: self._add_caption(slide, boxes["caption"], t))
+        boxes = self._place(lambda content: {0: content}, content, slide, takeaway)
         return self._finish(slide, notes, [(boxes[0], image)])
 
     def _two_images_slide(
         self,
         *,
-        left: Optional[ImageLike] = None,
-        right: Optional[ImageLike] = None,
+        left_image: Optional[ImageLike] = None,
+        right_image: Optional[ImageLike] = None,
         title: Optional[TextLike] = None,
-        captions: Optional[Sequence[Optional[TextLike]]] = None,
+        takeaway: Optional[TextLike] = None,
         notes: Optional[str] = None,
     ) -> Slide:
-        """Two images side by side, each scaled to fit half the slide.
+        """Two images side by side, each scaled to fit half the slide, with an
+        optional takeaway box across the bottom.
 
         Options
         -------
-        left:
+        left_image:
             The left picture (slot 0). None leaves the slot empty for
             :meth:`Slide.set_image`.
-        right:
+        right_image:
             The right picture (slot 1), likewise.
         title:
             The slide title.
-        captions:
-            A ``(left, right)`` pair of captions, either of which may be None.
+        takeaway:
+            The slide's point, in a box across the content area below the
+            rest (see :class:`Deck`). Left out, the rest takes its room.
         notes:
             Speaker notes.
         """
         slide = self._new_slide()
         content = self._content_box(slide, title)
-        captions = list(captions or [])
 
-        def place(content, captioned):
-            caption_h = _CAPTION_HEIGHT if captioned else 0
+        def place(content):
             half = (content.width - _GAP) // 2
-            boxes = {}
-            for i in range(2):
-                slot = _Box(content.left + i * (half + _GAP), content.top, half, content.height - caption_h)
-                boxes[i] = slot
-                boxes["captions", i] = _Box(slot.left, slot.bottom, half, _CAPTION_HEIGHT)
-            return boxes
+            return {i: _Box(content.left + i * (half + _GAP), content.top, half, content.height) for i in range(2)}
 
-        boxes = self._place(place, content, any(captions))
-        for i in range(2):
-            self._text(("captions", i), captions[i] if i < len(captions) else None,
-                       lambda t, key=("captions", i): self._add_caption(slide, boxes[key], t))
-
-        return self._finish(slide, notes, [(boxes[0], left), (boxes[1], right)])
+        boxes = self._place(place, content, slide, takeaway)
+        return self._finish(slide, notes, [(boxes[0], left_image), (boxes[1], right_image)])
 
     def _image_text_slide(
         self,
@@ -1018,6 +999,7 @@ class Deck:
         text: Optional[TextLike] = None,
         image: Optional[ImageLike] = None,
         title: Optional[TextLike] = None,
+        takeaway: Optional[TextLike] = None,
         text_side: str = "right",
         image_fraction: float = 0.62,
         font_size: Optional[float] = None,
@@ -1037,6 +1019,9 @@ class Deck:
             for :meth:`Slide.set_image`.
         title:
             The slide title.
+        takeaway:
+            The slide's point, in a box across the content area below the
+            rest (see :class:`Deck`). Left out, the rest takes its room.
         text_side:
             "right" or "left": the side the text goes on.
         image_fraction:
@@ -1058,7 +1043,7 @@ class Deck:
         slide = self._new_slide()
         content = self._content_box(slide, title)
 
-        def place(content, captioned):
+        def place(content):
             image_w = int((content.width - _GAP) * image_fraction)
             text_w = content.width - _GAP - image_w
             if text_side == "right":
@@ -1068,7 +1053,7 @@ class Deck:
             return {0: _Box(image_left, content.top, image_w, content.height),
                     "text": _Box(text_left, content.top, text_w, content.height)}
 
-        boxes = self._place(place, content, False)
+        boxes = self._place(place, content, slide, takeaway)
         body = self._content_placeholder(slide)  # text added later still goes in it, once _finish has dropped it
         self._text("text", text, lambda t: self._add_body(slide, boxes["text"], t, text_style, size=font_size,
                                                           anchor=MSO_ANCHOR.MIDDLE, placeholder=body))
@@ -1079,6 +1064,7 @@ class Deck:
         *,
         text: Optional[TextLike] = None,
         title: Optional[TextLike] = None,
+        takeaway: Optional[TextLike] = None,
         font_size: Optional[float] = None,
         text_style: StyleRef = "body",
         notes: Optional[str] = None,
@@ -1093,6 +1079,9 @@ class Deck:
             :meth:`Slide.set_text` can add it.
         title:
             The slide title.
+        takeaway:
+            The slide's point, in a box across the content area below the
+            rest (see :class:`Deck`). Left out, the rest takes its room.
         font_size:
             The text size in points; the text style's if None.
         text_style:
@@ -1103,7 +1092,7 @@ class Deck:
         """
         self.theme.style(text_style)  # an unknown name fails before the slide is made
         slide = self._new_slide()
-        boxes = self._place(lambda content, captioned: {"text": content}, self._content_box(slide, title), False)
+        boxes = self._place(lambda content: {"text": content}, self._content_box(slide, title), slide, takeaway)
         body = self._content_placeholder(slide)  # text added later still goes in it, once _finish has dropped it
         self._text("text", text, lambda t: self._add_body(slide, boxes["text"], t, text_style, size=font_size,
                                                           anchor=MSO_ANCHOR.TOP, placeholder=body))
@@ -1112,8 +1101,9 @@ class Deck:
     def _table_slide(
         self,
         *,
-        data: Optional[TableLike] = None,
+        table: Optional[TableLike] = None,
         title: Optional[TextLike] = None,
+        takeaway: Optional[TextLike] = None,
         font_size: Optional[float] = None,
         notes: Optional[str] = None,
     ) -> Slide:
@@ -1121,7 +1111,7 @@ class Deck:
 
         Options
         -------
-        data:
+        table:
             The table: a :class:`Table`, or anything a Table takes, such as a
             pandas DataFrame, a dict of columns
             (``{"Engine": ["A", "B"], "Peak": [684, 695]}``) or a list of
@@ -1129,6 +1119,9 @@ class Deck:
             it, or adds it if left out.
         title:
             The slide title.
+        takeaway:
+            The slide's point, in a box across the content area below the
+            rest (see :class:`Deck`). Left out, the rest takes its room.
         font_size:
             The table's text size in points; the theme's ``table_size`` if None.
         notes:
@@ -1137,10 +1130,10 @@ class Deck:
         if font_size is not None and (isinstance(font_size, bool) or not isinstance(font_size, (int, float))
                                       or font_size <= 0):
             raise ValueError(f"font_size must be a positive number of points, not {font_size!r}")
-        data = None if data is None else Table.of(data)  # bad data fails before the slide is made
+        table = None if table is None else Table.of(table)  # bad data fails before the slide is made
         slide = self._new_slide()
-        boxes = self._place(lambda content, captioned: {"data": content}, self._content_box(slide, title), False)
-        self._table("data", data, slide, boxes["data"], font_size)
+        boxes = self._place(lambda content: {"table": content}, self._content_box(slide, title), slide, takeaway)
+        self._table("table", table, slide, boxes["table"], font_size)
         return self._finish(slide, notes)
 
     def _custom_slide(self, template: SlideTemplate, *, title=None, notes=None, **values) -> Slide:
@@ -1154,7 +1147,7 @@ class Deck:
         images = iter(range(len(template.regions)))
         keys = [next(images) if isinstance(region, ImageSlot) else region.name for region in template.regions]
 
-        def place(content, captioned):
+        def place(content):
             # The content area depends on the slide's layout, so a gap too wide
             # for a region only shows up here.
             boxes = {}
@@ -1171,7 +1164,7 @@ class Deck:
             return boxes
 
         try:
-            boxes = self._place(place, content, False)
+            boxes = self._place(place, content)
         except ValueError:  # take the slide back out
             _drop_slide(self.prs, slide)
             raise
@@ -1224,18 +1217,18 @@ class Deck:
         images: Iterable[ImageLike],
         *,
         titles: Optional[Iterable[Optional[TextLike]]] = None,
-        captions: Optional[Iterable[Optional[TextLike]]] = None,
+        takeaways: Optional[Iterable[Optional[TextLike]]] = None,
     ) -> List[Slide]:
         """Lay out a stream of images two per slide.
 
         ``images`` may be a generator, so plots can be produced lazily and
         (with ``close_figures=True``) released as they are placed. ``titles``
-        gives one title per slide; ``captions`` gives one caption per image.
+        and ``takeaways`` give one title and one takeaway per slide.
         An odd final image gets a slide of its own in the left slot.
         """
         images = iter(images)
         titles = iter(titles) if titles is not None else None
-        captions = iter(captions) if captions is not None else None
+        takeaways = iter(takeaways) if takeaways is not None else None
         slides = []
         while True:
             # Render each image as soon as it's drawn: some plotting tools
@@ -1246,10 +1239,10 @@ class Deck:
             slides.append(
                 self.add_slide(
                     "two_images",
-                    left=pair[0],
-                    right=pair[1] if len(pair) > 1 else None,
+                    left_image=pair[0],
+                    right_image=pair[1] if len(pair) > 1 else None,
                     title=next(titles, None) if titles else None,
-                    captions=list(islice(captions, len(pair))) if captions else None,
+                    takeaway=next(takeaways, None) if takeaways else None,
                 )
             )
 
@@ -1510,6 +1503,7 @@ class Deck:
         self._spots = {}
         self._tables = {}
         self._layout = None
+        self._last_text = None
         slide = self.prs.slides.add_slide(layout or self._content_layout)
         # Swap in the template's own example placeholders where it had them.
         for ph in slide.placeholders:
@@ -1558,16 +1552,28 @@ class Deck:
                                        rule_width)
         return shape
 
-    def _place(self, place, content: _Box, captioned: bool) -> Dict:
-        """Lay out the slide being made: ``place(content, captioned)`` gives
-        the box of each slot (by number), table and text option below the
-        title, with room for captions or not. The boxes returned are kept up
-        to date when :meth:`Slide.set_text` changes the layout. With
-        placeholders, room is kept for a title and captions either way."""
-        if self._prompting:
-            content, captioned = self._areas[True], True
-        boxes = place(content, captioned)
-        self._layout = (place, self._areas, boxes)
+    def _place(self, place, content: _Box, slide=None, takeaway: Optional[TextLike] = None) -> Dict:
+        """Lay out the slide being made: ``place(content)`` gives the box of
+        each slot (by number), table and text option in ``content``, the
+        area below the title. Given ``slide``, it has a "takeaway" option,
+        now ``takeaway``, whose box goes across the bottom of that area, and
+        ``place`` gets the rest while there's text in it. The boxes returned
+        are kept up to date when :meth:`Slide.set_text` changes the layout.
+        With placeholders, room is kept for a title and takeaway either way."""
+        if slide is None:
+            def laid(content, noted):
+                return place(content)
+        else:
+            def laid(content, noted):
+                box = _Box(content.left, content.bottom - _TAKEAWAY_HEIGHT, content.width, _TAKEAWAY_HEIGHT)
+                if noted:
+                    content = _Box(content.left, content.top, content.width, box.top - _GAP - content.top)
+                return {**place(content), "takeaway": box}
+        boxes = laid(*((self._areas[True], True) if self._prompting else (content, bool(takeaway))))
+        self._layout = (laid, self._areas, boxes)
+        if slide is not None:  # made last, by _finish, so it comes last in reading order
+            self._last_text = lambda: self._text(
+                "takeaway", takeaway, lambda t: self._add_takeaway(slide, boxes["takeaway"], t))
         return boxes
 
     def _template_content_box(self, slide, title_ph) -> _Box:
@@ -1683,8 +1689,14 @@ class Deck:
             spot.write(Table.of(data))
         self._tables[name] = spot
 
-    def _add_caption(self, slide, box: _Box, caption: TextLike):
-        return self._add_text(slide, box, caption, "caption", anchor=MSO_ANCHOR.TOP)
+    def _add_takeaway(self, slide, box: _Box, text: TextLike):
+        """A "takeaway" text box with a solid fill and a thin solid border."""
+        shape = self._add_text(slide, box, text, "takeaway", anchor=MSO_ANCHOR.MIDDLE)
+        shape.fill.solid()
+        shape.fill.fore_color.rgb = RGBColor.from_string(self.theme.takeaway_fill)
+        shape.line.color.rgb = RGBColor.from_string(self.theme.accent_color)
+        shape.line.width = Pt(_TAKEAWAY_BORDER)
+        return shape
 
     def _add_rule(self, slide, left: int, top: int, width: int):
         rule = slide.shapes.add_shape(MSO_SHAPE.RECTANGLE, left, top, width, Inches(0.06))
@@ -1699,6 +1711,9 @@ class Deck:
         attach speaker notes, place ``images`` (``(slot box, image or None)``
         pairs, each finished by the matching one of ``finishers``, if any)
         and record the slide in :attr:`slides`."""
+        if self._last_text is not None:
+            self._last_text()
+            self._last_text = None
         for ph in list(slide.placeholders):
             if not (ph.has_text_frame and ph.text_frame.text.strip()):
                 ph._element.getparent().remove(ph._element)
@@ -1932,6 +1947,9 @@ def _empty_placeholder(slide, kind: str, name: str, box: _Box):
     return slide.shapes._shape_factory(sp)
 
 
+_BOX_LOOKS = {qn(f"a:{tag}") for tag in ("noFill", "solidFill", "gradFill", "blipFill", "pattFill", "grpFill", "ln")}
+
+
 def _empty_text_placeholder(slide, shape, key) -> None:
     """Empty ``shape``, which holds sample text. A text box becomes a placeholder
     for option ``key``, whose text is to look as the sample's did."""
@@ -1967,6 +1985,12 @@ def _empty_text_placeholder(slide, shape, key) -> None:
         idx = "" if kind == "title" else f' idx="{_next_placeholder_idx(slide)}"'
         for fit in body.bodyPr.findall(qn("a:spAutoFit")):  # keep its size while empty
             body.bodyPr.remove(fit)
+        # No fill or border while empty, so it shows nothing in a slide show;
+        # the text box that replaces it when it's filled brings them back.
+        sp_pr = shape._element.spPr
+        for child in list(sp_pr):
+            if child.tag in _BOX_LOOKS:
+                sp_pr.remove(child)
         nv = shape._element.nvSpPr
         nv.cNvPr.set("name", f"{ {'title': 'Title', 'subTitle': 'Subtitle'}.get(kind, 'Text Placeholder')} {shape.shape_id}")
         nv.cNvSpPr.attrib.pop("txBox", None)

@@ -19,19 +19,19 @@ def _ln(shape):
 def test_text_boxes_and_images_list_the_slides_options():
     deck = Deck()
     slide = deck.add_slide("image_text", image=_picture(), title="EGT", text="Stable")
-    assert list(slide.text_boxes) == ["title", "text"]
+    assert list(slide.text_boxes) == ["title", "text", "takeaway"]
     assert all(isinstance(tb, TextBoxShape) for tb in slide.text_boxes.values())
     assert list(slide.images) == ["image"] and isinstance(slide.images["image"], ImageShape)
     assert slide.images["image"].name == "image" and slide.images["image"].slot == 0
     assert slide.text_boxes["text"].text == "Stable"
     assert slide.images["image"].shape is slide.pictures["image"]
 
-    pair = deck.add_slide("two_images", left=_picture(), captions=["L", None])
-    caption = pair.text_boxes["captions", 1]
-    assert caption.name == "captions[1]" and caption.shape is None and caption.font is None
-    assert repr(caption) == "TextBoxShape('captions[1]', empty)"
-    assert list(pair.images) == ["left", "right"] and pair.images["right"].slot == 1
-    assert pair.images["right"].shape is None and repr(pair.images["right"]) == "ImageShape('right', empty)"
+    pair = deck.add_slide("two_images", left_image=_picture())
+    takeaway = pair.text_boxes["takeaway"]
+    assert takeaway.name == "takeaway" and takeaway.shape is None and takeaway.font is None
+    assert repr(takeaway) == "TextBoxShape('takeaway', empty)"
+    assert list(pair.images) == ["left_image", "right_image"] and pair.images["right_image"].slot == 1
+    assert pair.images["right_image"].shape is None and repr(pair.images["right_image"]) == "ImageShape('right_image', empty)"
 
 
 def test_text_box_attributes_read_and_change_the_shape():
@@ -159,9 +159,9 @@ def test_fit_contain_cover_and_stretch():
     assert img.fit == "contain" and img.shape.height == box.height and img.shape.width < box.width
 
     pair = deck.add_slide("two_images")
-    pair.images["right"].fit = "cover"  # set on an empty slot, for the picture that fills it
-    pair.set_image(right=Image.new("RGB", (400, 100)))
-    assert pair.images["right"].shape.crop_left > 0.1
+    pair.images["right_image"].fit = "cover"  # set on an empty slot, for the picture that fills it
+    pair.set_image(right_image=Image.new("RGB", (400, 100)))
+    assert pair.images["right_image"].shape.crop_left > 0.1
 
     with pytest.raises(ValueError, match="fit must be one of"):
         img.fit = "fill"
@@ -169,31 +169,31 @@ def test_fit_contain_cover_and_stretch():
 
 def test_alt_text_belongs_to_the_picture():
     deck = Deck()
-    slide = deck.add_slide("two_images", left=_picture())
+    slide = deck.add_slide("two_images", left_image=_picture())
     left, right = slide.images.values()
     assert left.alt_text is None
     left.alt_text = "EGT of engine A"
     assert left.alt_text == "EGT of engine A" and left.shape._element.nvPicPr.cNvPr.get("descr") == "EGT of engine A"
     assert "alt_text" not in left.formatting
 
-    slide.set_image(left=_picture("seagreen"))  # a new picture: not described as the old one was
+    slide.set_image(left_image=_picture("seagreen"))  # a new picture: not described as the old one was
     assert left.alt_text is None
-    slide.set_image(left=_picture(), alt_text="EGT of engine B")
+    slide.set_image(left_image=_picture(), alt_text="EGT of engine B")
     assert left.alt_text == "EGT of engine B"
     left.alt_text = None
     assert "descr" not in left.shape._element.nvPicPr.cNvPr.attrib
-    slide.set_image(left=_picture(), right=_picture(), alt_text={"right": "EGT of engine C"})
+    slide.set_image(left_image=_picture(), right_image=_picture(), alt_text={"right_image": "EGT of engine C"})
     assert left.alt_text is None and right.alt_text == "EGT of engine C"
-    slide.set_image(right=None)
+    slide.set_image(right_image=None)
 
     with pytest.raises(ValueError, match="empty"):
         right.alt_text = "nothing here"
     with pytest.raises(TypeError, match="alt_text must be a string"):
-        slide.set_image(right=_picture(), alt_text=3)
+        slide.set_image(right_image=_picture(), alt_text=3)
     with pytest.raises(TypeError, match="one string, but 2 images"):
-        slide.set_image(left=_picture(), right=_picture(), alt_text="both")
+        slide.set_image(left_image=_picture(), right_image=_picture(), alt_text="both")
     with pytest.raises(ValueError, match="no image was given for it"):
-        slide.set_image(left=_picture(), alt_text={"right": "nothing here"})
+        slide.set_image(left_image=_picture(), alt_text={"right_image": "nothing here"})
 
 
 def test_text_boxes_move_and_resize():
@@ -230,7 +230,7 @@ def test_image_slots_move_and_resize():
     from pptx.util import Inches
 
     deck = Deck()
-    slide = deck.add_slide("two_images", left=Image.new("RGB", (400, 200)))
+    slide = deck.add_slide("two_images", left_image=Image.new("RGB", (400, 200)))
     img, empty = slide.images.values()
     assert img.width == pytest.approx(slide._boxes[0].width / 914400, abs=1e-3) and img.shape.height < Inches(img.height)
 
@@ -242,7 +242,7 @@ def test_image_slots_move_and_resize():
     assert (pic.width, pic.height) == (Inches(4), Inches(4))
 
     empty.left, empty.width = 7, 2  # moved while empty: for the picture that fills it
-    slide.set_image(right=Image.new("RGB", (100, 100)))
+    slide.set_image(right_image=Image.new("RGB", (100, 100)))
     assert (empty.shape.left, empty.shape.width) == (Inches(7), Inches(2))
     assert "width" not in empty.formatting
 
@@ -309,11 +309,11 @@ def test_fill_transparency():
     assert tb.fill_color is None
 
     # Set before there's text: waits for the text, and applies if there's a fill by then.
-    pair = deck.add_slide("two_images", captions=["L", None])
-    caption = pair.text_boxes["captions", 1]
+    pair = deck.add_slide("text")
+    caption = pair.text_boxes["text"]
     caption.fill_transparency = 0.5
     caption.fill_color = "FEF3C7"
-    pair.set_text(captions=["L", "R"])
+    pair.set_text(text="C")
     assert (caption.fill_color, caption.fill_transparency) == ("FEF3C7", 0.5)
 
     with pytest.raises(ValueError, match="fraction from 0"):
@@ -322,17 +322,17 @@ def test_fill_transparency():
 
 def test_picture_transparency():
     deck = Deck()
-    slide = deck.add_slide("two_images", left=_picture())
+    slide = deck.add_slide("two_images", left_image=_picture())
     img, empty = slide.images.values()
     assert img.transparency == 0 and empty.transparency is None and "transparency" not in repr(img)
     img.transparency = 0.6
     amount = img.shape._element.blipFill.blip.find(qn("a:alphaModFix"))
     assert amount.get("amt") == "40000" and img.transparency == 0.6 and img.formatting["transparency"] == 0.6
 
-    slide.set_image(left=_picture("seagreen"))  # the slot keeps it, like the border
+    slide.set_image(left_image=_picture("seagreen"))  # the slot keeps it, like the border
     assert img.transparency == 0.6
     empty.transparency = 0.25  # set on an empty slot, for the picture that fills it
-    slide.set_image(right=_picture())
+    slide.set_image(right_image=_picture())
     assert empty.transparency == 0.25
     img.transparency = 0
     assert img.shape._element.blipFill.blip.find(qn("a:alphaModFix")) is None
@@ -384,13 +384,13 @@ def test_formatting_carries_over_to_new_text_and_pictures():
     assert img.shape is slide.pictures["image"] and img.border_color == "DC2626"
 
     # Set on an option with no text yet: applied when text arrives.
-    pair = deck.add_slide("two_images", captions=["L", None])
-    pair.text_boxes["captions", 1].italic = True
-    pair.images["right"].border_width = 2
-    pair.set_text(captions=["L", "R"])
-    pair.set_image(right=_picture())
-    assert pair.text_boxes["captions", 1].italic is True and pair.text_boxes["captions", 0].italic is None
-    assert pair.images["right"].border_width == 2 and pair.images["left"].border_width is None
+    pair = deck.add_slide("two_images", title="T")
+    pair.text_boxes["takeaway"].italic = True
+    pair.images["right_image"].border_width = 2
+    pair.set_text(takeaway="K")
+    pair.set_image(right_image=_picture())
+    assert pair.text_boxes["takeaway"].italic is True and pair.text_boxes["title"].italic is None
+    assert pair.images["right_image"].border_width == 2 and pair.images["left_image"].border_width is None
 
 
 def test_works_on_custom_and_copied_slides(tmp_path):
@@ -495,4 +495,4 @@ def test_slides_kept_by_from_presentation_have_their_shapes(tmp_path):
 
     assert SlideTemplate.from_slide(prs, 0).regions[0].name == "image"  # from_slide names them alike
     made = deck.add_slide("text", text="new")
-    assert list(made.text_boxes) == ["title", "text"]  # add_slide's slides keep their template's options
+    assert list(made.text_boxes) == ["title", "text", "takeaway"]  # add_slide's slides keep their template's options
