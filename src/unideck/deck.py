@@ -1159,6 +1159,9 @@ class Deck:
             # for a region only shows up here.
             boxes = {}
             for key, region in zip(keys, template.regions):
+                if region.area == "slide":  # the whole slide, so it stays put
+                    boxes[key] = _slide_region_box(region, self._width, self._height)
+                    continue
                 box = boxes[key] = _region_box(content, region, Inches(template.gap))
                 if box.width <= 0 or box.height <= 0:
                     raise ValueError(
@@ -1183,7 +1186,7 @@ class Deck:
             else:
                 self._text(region.name, value, lambda t, region=region: self._add_body(
                     slide, boxes[region.name], t, region.style, size=region.size, align=region.align,
-                    anchor=_ANCHORS[region.anchor], placeholder=body))
+                    anchor=_ANCHORS[region.anchor], placeholder=body if region.area == "content" else None))
         return self._finish(slide, notes, slots)
 
     def _copied_slide(self, template: SlideTemplate, *, title=None, notes=None, **values) -> Slide:
@@ -1871,6 +1874,14 @@ def _region_box(content: _Box, region, gap: int) -> _Box:
     top = content.top + int(region.top * height)
     right = content.left + int((region.left + region.width) * width) - gap
     bottom = content.top + int((region.top + region.height) * height) - gap
+    return _Box(left, top, right - left, bottom - top)
+
+
+def _slide_region_box(region, width: int, height: int) -> _Box:
+    """Where a SlideTemplate region with ``area="slide"`` lands: its
+    fractions taken of the whole slide, ``width`` by ``height`` (EMU)."""
+    left, top = int(region.left * width), int(region.top * height)
+    right, bottom = int((region.left + region.width) * width), int((region.top + region.height) * height)
     return _Box(left, top, right - left, bottom - top)
 
 

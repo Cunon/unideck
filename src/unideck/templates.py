@@ -14,6 +14,7 @@ from .theme import StyleRef, TextStyle
 _ALIGNS = ("left", "center", "right")
 _ANCHORS = ("top", "middle", "bottom")
 _RESERVED = ("deck", "title", "notes", "placeholders")
+_AREAS = ("content", "slide")
 DEFAULT_GAP = 0.3  # inches, as between the built-in templates' regions
 
 
@@ -22,10 +23,18 @@ class ImageSlot:
     """An image region of a :class:`SlideTemplate`.
 
     ``name`` is the keyword the slide takes for the image. ``left``, ``top``,
-    ``width`` and ``height`` are fractions (0 to 1) of the area below the
-    slide title. The image is scaled to fit without distortion and centered.
-    Slots are numbered (:attr:`ImageShape.slot`) in the order the template
-    lists them.
+    ``width`` and ``height`` are fractions (0 to 1) of ``area``:
+
+    - "content" (the default): the area below the slide title (with a
+      PowerPoint template, its content placeholder). Neighboring regions
+      are the template's ``gap`` apart, and the region moves with the rest
+      of the slide when a title or caption is added or removed.
+    - "slide": the whole slide, from its top left corner, for anything
+      outside the content area: a footer, a logo, a side panel. The region
+      is exactly where its fractions say, with no gap, and stays there.
+
+    The image is scaled to fit without distortion and centered. Slots are
+    numbered (:attr:`ImageShape.slot`) in the order the template lists them.
     """
 
     name: str
@@ -33,14 +42,15 @@ class ImageSlot:
     top: float = 0.0
     width: float = 1.0
     height: float = 1.0
+    area: str = "content"
 
 
 @dataclass(frozen=True)
 class TextBox:
     """A text region of a :class:`SlideTemplate`.
 
-    ``name`` and the position are as for :class:`ImageSlot`. ``style`` is
-    the name of a theme style, such as "body" (the theme's body size and
+    ``name``, the position and ``area`` are as for :class:`ImageSlot`.
+    ``style`` is the name of a theme style, such as "body" (the theme's body size and
     text color, left aligned), "caption" (the caption size, muted and
     centered) or one of your own from ``Theme(styles=...)``, or a
     :class:`TextStyle`. ``size`` (points), ``align`` ("left", "center",
@@ -56,6 +66,7 @@ class TextBox:
     size: Optional[float] = None
     align: Optional[str] = None
     anchor: str = "top"
+    area: str = "content"
 
 
 @dataclass(frozen=True)
@@ -68,7 +79,8 @@ class TableSlot:
     table is as wide as the region and starts at its top, and its rows are
     as tall as their text needs; if that's taller than the region, it's
     handled as ``Deck(overflow=...)`` says. ``slide.tables[name]`` formats
-    it, and :meth:`Slide.set_table` replaces its data.
+    it, and :meth:`Slide.set_table` replaces its data. ``area`` is as for
+    :class:`ImageSlot`.
     """
 
     name: str
@@ -76,6 +88,7 @@ class TableSlot:
     top: float = 0.0
     width: float = 1.0
     height: float = 1.0
+    area: str = "content"
 
 
 Region = Union[ImageSlot, TextBox, TableSlot]
@@ -92,7 +105,9 @@ class SlideTemplate:
         :class:`ImageSlot`, :class:`TextBox` and :class:`TableSlot` regions, positioned as
         fractions of the area below the slide title (with a PowerPoint
         template, its content placeholder). Neighboring regions are ``gap``
-        apart.
+        apart. A region with ``area="slide"`` is positioned as fractions of
+        the whole slide instead, so it can go anywhere: below the content
+        area, beside it, over the title.
     gap:
         Space between neighboring regions, in inches (default 0.3, as on
         the built-in templates). Regions at the edge of the area stay flush
@@ -114,6 +129,7 @@ class SlideTemplate:
     ``three_up = SlideTemplate("three_up", [ImageSlot("a", 0, 0, 1/3, 1), ImageSlot("b", 1/3, 0, 1/3, 1), ImageSlot("c", 2/3, 0, 1/3, 1)])``
     ``deck.add_slide_template(three_up)  # -> 7``
     ``deck.add_slide(7, a=fig1, b=fig2, c=fig3, title="Three engines")``
+    ``SlideTemplate("chart_footer", [ImageSlot("chart"), TextBox("footer", 0.05, 0.93, 0.6, 0.06, area="slide")])``
 
     :meth:`from_slide` makes a template from a slide of an existing presentation.
     """
@@ -253,9 +269,15 @@ def _check_region(template: str, r) -> None:
         raise TypeError(f"SlideTemplate {template!r}: regions must be ImageSlot, TextBox or TableSlot, not {r!r}")
     if not r.name.isidentifier() or r.name in _RESERVED:
         raise ValueError(f"SlideTemplate {template!r}: {r.name!r} can't be a region name")
+    if r.area not in _AREAS:
+        raise ValueError(f"SlideTemplate {template!r}: region {r.name!r} area must be one of {_AREAS}, "
+                         f"not {r.area!r}")
+    of = "the whole slide" if r.area == "slide" else "the content area below the title"
     for start, size, what in ((r.left, r.width, "left/width"), (r.top, r.height, "top/height")):
         if not (0 <= start < 1 and 0 < size and start + size <= 1 + 1e-9):
-            raise ValueError(f"SlideTemplate {template!r}: region {r.name!r} {what} must stay within 0 to 1")
+            hint = "" if r.area == "slide" else "; to place it outside the content area, give it area=\"slide\""
+            raise ValueError(f"SlideTemplate {template!r}: region {r.name!r} {what} must stay within 0 to 1, "
+                             f"as fractions of {of}{hint}")
     if isinstance(r, TextBox):
         if not (isinstance(r.style, TextStyle) or isinstance(r.style, str) and r.style):
             raise ValueError(f"SlideTemplate {template!r}: region {r.name!r} style must be a style name or a TextStyle")

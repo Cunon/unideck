@@ -138,6 +138,21 @@ deck.add_slide("three_up", a=fig4, title="Just one so far")   # b and c left emp
   `"right"`) and `anchor=` (`"top"`, `"middle"`, `"bottom"`) to override it.
 - A `TableSlot(name, ...)` takes a table's data under its name, as the
   "table" template's `data` does (see [Tables](#tables)).
+- To place a region outside the content area (a footer in the template's
+  bottom band, a logo, a tag beside the title), give it `area="slide"`: its
+  fractions are then of the whole slide, from the top left corner. It goes
+  exactly there, with no gap, and stays put when a title or caption is added
+  or removed later.
+
+```python
+chart_footer = SlideTemplate("chart_footer", [
+    ImageSlot("chart", 0, 0, 1, 0.88),
+    TextBox("caption", 0, 0.88, 1, 0.12, style="caption"),     # bottom of the content area
+    TextBox("footer", 0.15, 0.925, 0.5, 0.06, style="caption", align="left",
+            anchor="middle", area="slide"),                    # in the bottom band
+    ImageSlot("logo", 0.93, 0.915, 0.05, 0.08, area="slide"),  # bottom right corner
+])
+```
 - With a PowerPoint template, regions are placed inside the layout's content area.
 - `Deck(slide_templates=[three_up, ...])` registers templates when making the deck, and
   `deck.add_slide(three_up, ...)` uses one without registering it.

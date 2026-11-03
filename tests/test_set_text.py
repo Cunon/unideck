@@ -1,4 +1,5 @@
 import warnings
+from pathlib import Path
 
 import pytest
 from PIL import Image, ImageChops
@@ -392,3 +393,62 @@ def test_empty_placeholders_do_not_show_when_rendered(engine):
         plain.set_text(title="T")
         slide.set_text(title="T")
         assert ImageChops.difference(slide.render(width=320).convert("RGB"), plain.render(width=320).convert("RGB")).getbbox() is None
+
+
+FOOTED = SlideTemplate("footed", [
+    ImageSlot("chart", 0, 0, 1, 0.85),
+    TextBox("caption", 0, 0.88, 1, 0.12, style="caption"),
+    TextBox("footer", 0.05, 0.93, 0.6, 0.06, style="caption", area="slide"),
+    ImageSlot("logo", 0.92, 0.91, 0.06, 0.08, area="slide"),
+    TableSlot("legend", 0.7, 0.02, 0.28, 0.1, area="slide"),
+])
+
+
+def test_slide_area_regions_are_fractions_of_the_whole_slide():
+    deck = Deck()
+    slide = deck.add_slide(FOOTED, title="T", chart=_picture(), footer="Confidential", logo=_picture(),
+                           legend=[["A", "B"]])
+    width, height = 13.333, 7.5
+    foot, logo = slide.text_boxes["footer"], slide.images["logo"]
+    assert (foot.left, foot.top, foot.width, foot.height) == pytest.approx(
+        (0.05 * width, 0.93 * height, 0.6 * width, 0.06 * height), abs=1e-3)  # exactly there: no gap
+    assert (logo.left, logo.top) == pytest.approx((0.92 * width, 0.91 * height), abs=1e-3)
+    chart = slide.images["chart"]
+    assert foot.top > chart.top + chart.height and foot.top + foot.height > 7.0  # below the content area
+    assert slide.tables["legend"].shape.top < slide.text_boxes["title"].shape.top + slide.text_boxes["title"].shape.height
+
+
+def test_slide_area_regions_stay_put_when_the_layout_changes():
+    deck = Deck()
+    slide = deck.add_slide(FOOTED, chart=_picture(), footer="F", logo=_picture())
+    where = (slide.text_boxes["footer"].top, slide.images["logo"].top)
+    chart_top = slide.images["chart"].top
+    slide.set_text(title="Now with a title", caption=None)
+    assert slide.images["chart"].top > chart_top  # the content area moved down for the title
+    assert (slide.text_boxes["footer"].top, slide.images["logo"].top) == where
+
+
+def test_slide_area_text_on_a_template_is_a_text_box_of_its_own(tmp_path):
+    template = Path(__file__).parent.parent / "examples" / "template_presentation_251229.pptx"
+    deck = Deck(template=template, template_text=True)
+    slide = deck.add_slide(FOOTED, title="T", chart=_picture(), footer="Confidential")
+    foot = slide.text_boxes["footer"]
+    assert not foot.shape.is_placeholder  # not moved out of the layout's content placeholder
+    assert foot.top == pytest.approx(0.93 * 7.5, abs=1e-3)
+    assert foot.top > slide.images["chart"].top + slide.images["chart"].height
+
+
+def test_region_area_is_checked():
+    with pytest.raises(ValueError, match="area must be one of"):
+        SlideTemplate("bad", [TextBox("x", area="page")])
+    with pytest.raises(ValueError, match='as fractions of the content area below the title; .*area="slide"'):
+        SlideTemplate("low", [TextBox("foot", 0, 0.9, 1, 0.2)])
+    with pytest.raises(ValueError, match="as fractions of the whole slide$"):
+        SlideTemplate("low", [TextBox("foot", 0, 0.9, 1, 0.2, area="slide")])
+
+
+def test_help_says_which_regions_are_placed_on_the_whole_slide(capsys):
+    Deck().help(FOOTED)
+    out = capsys.readouterr().out
+    assert "at (0.05, 0.93, 0.6, 0.06) of the whole slide" in out
+    assert "at (0, 0, 1, 0.85)." in out

@@ -169,6 +169,8 @@ def _custom_template_doc(template) -> str:
     slot = 0
     for r in template.regions:
         where = f"at ({r.left:.3g}, {r.top:.3g}, {r.width:.3g}, {r.height:.3g})"
+        if r.area == "slide":
+            where += " of the whole slide"
         if isinstance(r, ImageSlot):
             lines += [f"{r.name}:", f"    Image slot {slot} {where}. None leaves it empty for :meth:`Slide.set_image`."]
             slot += 1
