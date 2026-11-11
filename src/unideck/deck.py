@@ -6,6 +6,8 @@ import copy
 import difflib
 import inspect
 import io
+import math
+import numbers
 import os
 import sys
 import warnings
@@ -119,7 +121,8 @@ class Slide:
     image option names. Slots are numbered left to right from 0. :attr:`text_boxes`, :attr:`images` and
     :attr:`tables` give its text boxes, pictures and tables as objects
     whose attributes (``font_size``, ``border_linestyle``, ...) change their
-    formatting, and :meth:`set_table` replaces a table's data. The python-pptx
+    formatting, and :meth:`set_table` replaces a table's data.
+    :meth:`add_text_box` adds a text box of your own. The python-pptx
     slide is ``.pptx``; any other
     attribute (``shapes``, ``notes_slide``, ...) is looked up on it.
 
@@ -158,6 +161,8 @@ class Slide:
         # Without Deck placeholders=True, None; with it, the empty placeholder
         # in each empty image slot, by slot. Text and tables keep theirs in their spots.
         self._prompts: Optional[Dict] = None
+        # The text options added by add_text_box, in the order added (their spots are in _spots).
+        self._added: List[str] = []
 
     @property
     def text_boxes(self) -> Dict:
@@ -167,8 +172,8 @@ class Slide:
         ``font_size``, ``font_color``, ``bold``, ``italic``, ``underline``,
         ``align``, ``anchor``, ``fill_color``, ``border_color``,
         ``border_width`` and ``border_linestyle``. Names are the template's
-        text options ("title", "text", "takeaway", ...).
-        Options given no text are listed too, and take what's set on them
+        text options ("title", "text", "takeaway", ...), then the boxes
+        added with :meth:`add_text_box`. Options given no text are listed too, and take what's set on them
         when :meth:`set_text` adds text.
 
         On a slide unideck didn't make (one kept by
@@ -181,7 +186,8 @@ class Slide:
         ``slide.text_boxes["text"].font_size = 20``
         """
         if self._template is None:
-            return found_shapes(self)[0]
+            added = {self._spots[key].shape.shape_id for key in self._added if self._spots[key].shape is not None}
+            return {**found_shapes(self, exclude=added)[0], **{key: TextBoxShape(self, key) for key in self._added}}
         return {key: TextBoxShape(self, key) for key in self._spots}
 
     @property
@@ -386,7 +392,8 @@ class Slide:
 
         ``slide.set_text(title="New title", text=["a", "b"])`` replaces the
         text, styled as when the slide was made; None removes it, and
-        ``notes`` sets the speaker notes. Any text the slide was made without
+        ``notes`` sets the speaker notes. Text boxes added with
+        :meth:`add_text_box` are text options too. Any text the slide was made without
         can be added, and what's removed can come back. Adding or removing a
         title or takeaway moves the rest of the slide, to where it would be
         had the slide been made that way; what you moved through
@@ -418,6 +425,93 @@ class Slide:
         changed += self._move_to(laid)
         self._deck._fit_text(self.pptx, changed, self._index)
         self._sync_prompts()
+
+    def add_text_box(self, name: str, left: float, top: float, width: float, height: float,
+                     text: Optional[TextLike] = None, *,
+                     font: Optional[str] = None, font_size: Optional[float] = None, font_color: Optional[str] = None,
+                     bold: Optional[bool] = None, italic: Optional[bool] = None, underline: Optional[bool] = None,
+                     align: Optional[str] = None, anchor: Optional[str] = None,
+                     line_spacing: Optional[float] = None, space_before: Optional[float] = None,
+                     space_after: Optional[float] = None,
+                     margin: Optional[float] = None, margin_left: Optional[float] = None,
+                     margin_top: Optional[float] = None, margin_right: Optional[float] = None,
+                     margin_bottom: Optional[float] = None,
+                     fill_color: Optional[str] = None, fill_transparency: Optional[float] = None,
+                     border_color: Optional[str] = None, border_width: Optional[float] = None,
+                     border_linestyle: Optional[str] = None) -> TextBoxShape:
+        """Add a text box of your own to the slide, as a new text option ``name``.
+
+        ``slide.add_text_box("note", 9, 6.4, 3.8, 0.6, "Preliminary", fill_color="FEF3C7",
+        border_color="D97706", border_linestyle="dash")`` puts a box ``left``
+        inches from the slide's left edge and ``top`` inches from its top,
+        ``width`` by ``height`` inches, anywhere on the slide. It holds
+        ``text`` (any text a text option takes: a string, read as Markdown
+        by default, a list of bullets, a :class:`Span` or :class:`Rich`);
+        left out, the box is added empty, for :meth:`set_text` to fill.
+
+        The text starts in the theme's body look, and the keyword arguments
+        format the box, as the :class:`TextBoxShape` attributes of the same
+        names do (``deck.help("TextBoxShape")``); None leaves one as it is:
+
+        - text: ``font``, ``font_size`` (points), ``font_color`` (hex, like
+          "DC2626"), ``bold``, ``italic``, ``underline``, ``align`` ("left",
+          "center", "right"), ``anchor`` ("top", the default, "middle",
+          "bottom"), ``line_spacing`` (a multiple of single spacing) and
+          ``space_before`` / ``space_after`` (points)
+        - padding: ``margin``, or ``margin_left``, ``margin_top``,
+          ``margin_right``, ``margin_bottom`` (inches)
+        - fill: ``fill_color`` (hex) and ``fill_transparency`` (0, opaque,
+          to 1, invisible; needs ``fill_color``)
+        - border: ``border_color`` (hex), ``border_width`` (points) and
+          ``border_linestyle`` ("solid", "dot", "square_dot", "dash",
+          "dash_dot", "long_dash", "long_dash_dot", "long_dash_dot_dot")
+
+        Too much text for the box is handled as ``Deck(overflow=...)`` says.
+
+        From then on the box is one of the slide's text options:
+        ``slide.set_text(note=...)`` changes or (with None) removes its
+        text, keeping the formatting, and ``slide.text_boxes["note"]``
+        reads and changes the formatting. It stays where it is when a title
+        or takeaway added later moves the rest of the slide. Works on every
+        slide, those kept by :meth:`Deck.from_presentation` included. To
+        put the same box on many slides, give their template a
+        :class:`TextBox` region instead.
+
+        Returns the box's :class:`TextBoxShape`.
+        """
+        given = {key: value for key, value in locals().items() if key in _BOX_FORMATS and value is not None}
+        if not isinstance(name, str) or not name.isidentifier():
+            raise ValueError(f"add_text_box() name must be a Python identifier, like 'note', not {name!r}")
+        taken = {"notes", *self._spots, *self._tables, *self._image_options(), *self.text_boxes, *self.images,
+                 *self.tables}
+        if self._template is not None:
+            taken.update(inspect.signature(self._template).parameters)
+        if name in taken:
+            raise ValueError(f"This slide already has an option {name!r}; give the text box another name"
+                             + (f" (to change its text, use slide.set_text({name}=...))" if name in self._spots else ""))
+        for value, what in ((left, "left"), (top, "top"), (width, "width"), (height, "height")):
+            if not isinstance(value, numbers.Real) or isinstance(value, bool) or not math.isfinite(value):
+                raise TypeError(f"add_text_box() {what} must be a number of inches, not {value!r}")
+        if width <= 0 or height <= 0:
+            raise ValueError(f"add_text_box() width and height must be more than 0 inches, not {width!r} by {height!r}")
+        # Every value is checked before anything is added, as the attribute would check it.
+        given = {key: getattr(TextBoxShape, key).check(f"add_text_box() {key}", value) for key, value in given.items()}
+        if given.get("fill_transparency") and "fill_color" not in given:
+            raise ValueError("add_text_box() fill_transparency needs a fill; pass fill_color too")
+
+        box = _Box(int(Inches(left)), int(Inches(top)), int(Inches(width)), int(Inches(height)))
+        spot = _TextSpot(lambda t: self._deck._add_text(self.pptx, box, t, "body", anchor=MSO_ANCHOR.TOP))
+        self._spots[name] = spot
+        self._added.append(name)
+        view = TextBoxShape(self, name)
+        view._formats.update(given)  # kept, as if set through slide.text_boxes, for every rewrite
+        if text:
+            spot.write(text)
+            view._reapply()
+            self._options[name] = text
+            self._deck._fit_text(self.pptx, [spot.shape], self._index)
+        self._sync_prompts()
+        return view
 
     def _laid_out(self, writes: Dict) -> Optional[Dict]:
         """Where everything on the slide goes once ``writes`` (text by spot
@@ -506,7 +600,8 @@ class Slide:
         text = sorted({*self._spots, "notes"})
         if self._template is None:
             raise TypeError(f"set_text() got {name!r}, but this slide wasn't made with add_slide, so only its "
-                            "notes can be set; change its text through slide.pptx")
+                            "notes and text boxes added with slide.add_text_box can be set; change its other text "
+                            "through slide.text_boxes or slide.pptx")
         params = inspect.signature(self._template).parameters if self._template is not None else {}
         if name in params and _is_image_option(params[name]):
             raise ValueError(f"{name!r} is an image; use slide.set_image({name}=...)")
@@ -1877,6 +1972,10 @@ def _is_image_option(param: inspect.Parameter) -> bool:
 
 _ALIGNS = {"left": PP_ALIGN.LEFT, "center": PP_ALIGN.CENTER, "right": PP_ALIGN.RIGHT}
 _ANCHORS = {"top": MSO_ANCHOR.TOP, "middle": MSO_ANCHOR.MIDDLE, "bottom": MSO_ANCHOR.BOTTOM}
+# The formatting Slide.add_text_box takes: TextBoxShape's, but for the position and size.
+_BOX_FORMATS = ("font", "font_size", "font_color", "bold", "italic", "underline", "align", "anchor", "line_spacing",
+                "space_before", "space_after", "margin", "margin_left", "margin_top", "margin_right", "margin_bottom",
+                "fill_color", "fill_transparency", "border_color", "border_width", "border_linestyle")
 
 
 def _region_box(content: _Box, region, gap: int) -> _Box:

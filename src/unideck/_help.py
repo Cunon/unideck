@@ -118,7 +118,7 @@ _CATEGORIES = [
     ("Batches", "Deck", ["add_image_pairs"]),
     ("Output & preview", "Deck", ["save", "render", "show", "render_template", "show_template", "slides"]),
     ("Slide (returned by add_slide)", "Slide",
-     ["set_image", "clear_image", "set_text", "set_table", "text_boxes", "images", "tables", "slots", "pictures", "slide_template", "help", "render", "show"]),
+     ["set_image", "clear_image", "set_text", "set_table", "add_text_box", "text_boxes", "images", "tables", "slots", "pictures", "slide_template", "help", "render", "show"]),
     ("Info", "Deck", ["help"]),
 ]
 
@@ -246,6 +246,15 @@ def _template_help(number, name, build, slide=None) -> None:
         else:
             value = f"{p.default!r}  " + _hc("(default)", "sig")
         print(f"  • {_hc(p.name, 'name')} = {value}")
+    _added_help(slide)
+
+
+def _added_help(slide) -> None:
+    """List the text boxes added to ``slide`` with ``add_text_box``, if any."""
+    for name in slide._added:
+        value = repr(slide._options[name]) if name in slide._options else "None"
+        value = value[:100] + "..." if len(value) > 100 else value
+        print(f"  • {_hc(name, 'name')} = {value}  " + _hc("(add_text_box)", "sig"))
 
 
 def _template_classes() -> dict:
@@ -410,6 +419,9 @@ def _topic(key, deck=None) -> None:
     if isinstance(key, Slide):
         if key._template is None:
             print("This slide wasn't made with add_slide, so its template isn't known.")
+            if key._added:
+                print("\n" + _hc("Text boxes added with add_text_box:", "head"))
+                _added_help(key)
             return
         _template_help(*_find_template(key._template, key._deck)[:2], key._template, slide=key)
         return

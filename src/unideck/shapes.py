@@ -669,13 +669,15 @@ class _ShapeView:
     _implied: dict = {}  # attributes repr leaves out while another one, which sets them all, is set
 
 
-def found_shapes(slide):
+def found_shapes(slide, exclude=()):
     """A slide's text boxes and images as views, by option name and in
     reading order, for a slide unideck didn't make (see
-    :func:`slide_copy.options`)."""
+    :func:`slide_copy.options`), less the shapes whose ids are in
+    ``exclude`` (those added with :meth:`Slide.add_text_box`), which don't
+    change the others' names."""
     from .slide_copy import options
 
-    found = options(slide.pptx)
+    found = options(slide.pptx, exclude)
     text = {name: TextBoxShape(slide, name, shape) for name, role, shape in found if role == "text"}
     pictures = [(name, shape) for name, role, shape in found if role == "image"]
     images = {name: ImageShape(slide, i, shape, name=name) for i, (name, shape) in enumerate(pictures)}

@@ -543,15 +543,15 @@ def _clipped(el, size) -> Optional[Box]:
     return left, top, right - left, bottom - top
 
 
-def options(slide) -> List[Tuple[str, str, object]]:
+def options(slide, exclude=()) -> List[Tuple[str, str, object]]:
     """``(option name, role, shape)`` for each top-level shape of a
     python-pptx ``slide`` that :meth:`SlideTemplate.from_slide` would make
-    an option, named as it would name them, in reading order. Roles are
-    "image" and "text"."""
+    an option, named as it would name them, in reading order, but for the
+    shapes whose ids are in ``exclude``. Roles are "image" and "text"."""
     taken = []
     for shape in slide.shapes:
         el = shape._element
-        role = None if _hidden(el) else _role(el)
+        role = None if _hidden(el) or shape.shape_id in exclude else _role(el)
         if role is not None:
             box = tuple(getattr(shape, side) or 0 for side in ("left", "top", "width", "height"))
             taken.append((shape, el, role, None, box))

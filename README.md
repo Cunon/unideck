@@ -265,8 +265,33 @@ slide.set_text(title="Peak EGT")
 slide.set_table(table=df)
 ```
 
+A text box of your own can go anywhere on one slide, in inches from its top
+left corner, and becomes one of the slide's text options:
+
+```python
+slide.add_text_box("source", 8.8, 6.95, 4.2, 0.4, "Limit: spec sheet rev. B",
+                   font_size=12, font_color="6B7280", italic=True, align="right",
+                   fill_color="FEF3C7", fill_transparency=0.3,
+                   border_color="D97706", border_width=1, border_linestyle="dash")
+slide.set_text(source="Limit: spec sheet rev. C")     # change it like any other text
+slide.text_boxes["source"].bold = True                # and format it further
+slide.add_text_box("later", 1, 6, 4, 0.5)             # or add it empty, for set_text to fill
+```
+
+`add_text_box(name, left, top, width, height, text=None, **formatting)`
+starts the text in the theme's body look and takes every `TextBoxShape`
+formatting attribute but the position as a keyword (`font`, `font_size`,
+`font_color`, `bold`, `italic`, `underline`, `align`, `anchor`,
+`line_spacing`, `space_before`, `space_after`, `margin` and its sides,
+`fill_color`, `fill_transparency`, `border_color`, `border_width`,
+`border_linestyle`; see the table below). The formatting is kept when
+`set_text` writes new text. The text is checked for overflow, and the box's
+`TextBoxShape` is returned. It works on slides kept by
+`Deck.from_presentation` too. For the same box on many slides, give their
+template a `TextBox` region with `area="slide"` instead.
+
 Adding or removing a title or takeaway moves the rest of the slide, to where
-it would be had the slide been made that way. What you moved yourself through
+it would be had the slide been made that way. Boxes added with `add_text_box` stay put. What you moved yourself through
 `slide.text_boxes` or `slide.images` stays where you put it. With a PowerPoint
 template, a title or subtitle needs a placeholder for it on the slide's layout.
 
