@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import base64
 import colorsys
+import copy
 import hashlib
 import json
 import os
@@ -83,8 +84,10 @@ class Theme:
         self.colors: dict[str, str] = {}
         self.major = "Calibri"
         self.minor = "Calibri"
+        self.root: etree._Element | None = None  # the theme XML, for background fill styles
+        self.part = None  # the theme part, for images its fill styles reference
         if theme_xml:
-            theme = etree.fromstring(theme_xml)
+            theme = self.root = etree.fromstring(theme_xml)
             scheme = theme.find(".//a:clrScheme", NS)
             if scheme is not None:
                 for node in scheme:
@@ -102,6 +105,15 @@ class Theme:
                 self.minor = minor.get("typeface")
         self.clr_map = {"bg1": "lt1", "tx1": "dk1", "bg2": "lt2", "tx2": "dk2"}
         self.clr_map.update(clr_map)
+
+    def with_override(self, cSld_parent: etree._Element) -> "Theme":
+        """This theme with a layout's or slide's color-map override applied, if it has one."""
+        over = cSld_parent.find("p:clrMapOvr/a:overrideClrMapping", NS)
+        if over is None:
+            return self
+        out = copy.copy(self)
+        out.clr_map = {**self.clr_map, **dict(over.attrib)}
+        return out
 
     def scheme(self, name: str) -> str | None:
         name = self.clr_map.get(name, name)
@@ -566,9 +578,13 @@ def theme_for_master(master) -> Theme:
     for rel in master.part.rels.values():
         if rel.reltype == RT.THEME:
             theme_xml = rel.target_part.blob
+            theme_part = rel.target_part
     clr_map_el = master._element.find("p:clrMap", NS)
     clr_map = dict(clr_map_el.attrib) if clr_map_el is not None else {}
-    return Theme(theme_xml, clr_map)
+    theme = Theme(theme_xml, clr_map)
+    if theme_xml:
+        theme.part = theme_part
+    return theme
 
 
 def read_background(cSld: etree._Element, part, theme: Theme, assets: dict[str, str]) -> dict[str, Any]:
@@ -593,6 +609,171 @@ def read_background(cSld: etree._Element, part, theme: Theme, assets: dict[str, 
     return {"bg.type": "source", "bg.color": color or ""}
 
 
+# ------------------------------------------------------------------------------------------
+# saved backgrounds: a background's XML, kept so any layout can reuse it
+# ------------------------------------------------------------------------------------------
+
+BG_KINDS = {"solidFill": "solid", "gradFill": "gradient", "blipFill": "picture", "pattFill": "pattern",
+            "noFill": "none", "grpFill": "group"}
+
+
+def _embed_assets(tree: etree._Element, part, assets: dict[str, str]) -> None:
+    """Replace image references (r:embed=rIdN) in `tree` with ``asset:<id>`` and collect the images.
+
+    Anything else a background could reference (external links) can't travel with it and is dropped.
+    """
+    r_ns = "{%s}" % NS["r"]
+    for node in tree.iter():
+        if not isinstance(node.tag, str):
+            continue
+        for attr, val in list(node.attrib.items()):
+            if not attr.startswith(r_ns):
+                continue
+            rel = part.rels.get(val) if part is not None else None
+            if rel is None or rel.is_external or rel.reltype != RT.IMAGE:
+                del node.attrib[attr]
+                continue
+            blob = rel.target_part.blob
+            aid = asset_id(blob)
+            assets.setdefault(aid, f"data:{rel.target_part.content_type};base64," + base64.b64encode(blob).decode())
+            node.set(attr, "asset:" + aid)
+
+
+def _freeze_colors(tree: etree._Element, theme: Theme) -> None:
+    """Turn theme colors into fixed RGB colors, keeping their tint/shade/alpha adjustments."""
+    for clr in list(tree.iter(q("a:schemeClr"), q("a:sysClr"))):
+        if local(clr) == "schemeClr":
+            hex_ = theme.scheme(clr.get("val", ""))
+        else:
+            hex_ = (clr.get("lastClr") or "").upper() or None
+        if not hex_:
+            continue
+        fixed = etree.Element(q("a:srgbClr"), val=hex_)
+        fixed.extend(list(clr))
+        fixed.tail = clr.tail
+        clr.getparent().replace(clr, fixed)
+
+
+def _expand_bg_ref(bg: etree._Element, theme: Theme, assets: dict[str, str]) -> None:
+    """Replace a theme background reference (p:bgRef) with the fill it stands for."""
+    ref = bg.find("p:bgRef", NS)
+    if ref is None:
+        return
+    idx = int(ref.get("idx") or 0)
+    color = next((c for c in ref if local(c) in CLR_TAGS), None)
+    fill = None
+    if idx and theme.root is not None:
+        lst, i = ("a:bgFillStyleLst", idx - 1001) if idx >= 1001 else ("a:fillStyleLst", idx - 1)
+        styles = theme.root.find(f"a:themeElements/a:fmtScheme/{lst}", NS)
+        if styles is not None and 0 <= i < len(styles):
+            fill = copy.deepcopy(styles[i])
+            _embed_assets(fill, theme.part, assets)
+    if fill is None:
+        fill = etree.Element(q("a:noFill"))
+        if idx and color is not None:
+            fill = etree.Element(q("a:solidFill"))
+            fill.append(copy.deepcopy(color))
+    for ph in list(fill.iter(q("a:schemeClr"))):
+        if ph.get("val") == "phClr" and color is not None:
+            new = copy.deepcopy(color)
+            new.extend(list(ph))
+            new.tail = ph.tail
+            ph.getparent().replace(ph, new)
+    bg_pr = etree.Element(q("p:bgPr"))
+    bg_pr.append(fill)
+    etree.SubElement(bg_pr, q("a:effectLst"))
+    bg.replace(ref, bg_pr)
+
+
+def background_css(fill: etree._Element | None, theme: Theme) -> str:
+    """A CSS approximation of a background fill, for the designer's preview."""
+    if fill is None:
+        return ""
+    name = local(fill)
+    if name == "solidFill":
+        return read_color(fill, theme)[0] or ""
+    if name == "gradFill":
+        stops = []
+        for gs in fill.findall("a:gsLst/a:gs", NS):
+            c, _ = read_color(gs, theme)
+            if c:
+                stops.append(f"{c} {int(gs.get('pos', '0')) / 1000:g}%")
+        if not stops:
+            return ""
+        if len(stops) == 1:
+            stops *= 2
+        if fill.find("a:path", NS) is not None:
+            return f"radial-gradient(circle, {', '.join(stops)})"
+        lin = fill.find("a:lin", NS)
+        ang = int(lin.get("ang", "0")) / 60000 if lin is not None else 0
+        return f"linear-gradient({(ang + 90) % 360:g}deg, {', '.join(stops)})"
+    if name == "pattFill":
+        fg = read_color(fill.find("a:fgClr", NS), theme)[0] or "#000000"
+        bg = read_color(fill.find("a:bgClr", NS), theme)[0] or "#FFFFFF"
+        return f"repeating-linear-gradient(45deg, {fg} 0 2px, {bg} 2px 7px)"
+    return ""
+
+
+def _c14n(el: etree._Element) -> str:
+    return etree.tostring(el, method="c14n", exclusive=True).decode()
+
+
+def read_background_entry(owner: etree._Element, part, theme: Theme, assets: dict[str, str]):
+    """(id, entry) for the background of a master, layout or slide element, or None if it has none.
+
+    ``xml`` is the p:bg exactly as in the file, with images as ``asset:<id>``. It is exact when
+    the template is built on the same file. ``frozen`` is a self-contained copy for any other
+    file: a theme background style (p:bgRef) is expanded and theme colors become RGB.
+    """
+    bg = owner.find("p:cSld/p:bg", NS)
+    if bg is None:
+        return None
+    theme = theme.with_override(owner)
+    orig = copy.deepcopy(bg)
+    _embed_assets(orig, part, assets)
+    frozen = copy.deepcopy(orig)
+    _expand_bg_ref(frozen, theme, assets)
+    _freeze_colors(frozen, theme)
+    bg_pr = frozen.find("p:bgPr", NS)
+    fill = next((c for c in bg_pr if local(c) in FILL_TAGS), None) if bg_pr is not None else None
+    kind = BG_KINDS.get(local(fill), "other") if fill is not None else "none"
+    image = ""
+    if kind == "picture":
+        blip = fill.find("a:blip", NS)
+        image = blip.get(q("r:embed"), "") if blip is not None else ""
+    xml, frozen_xml = _c14n(orig), _c14n(frozen)
+    refs = sorted({v[6:] for el in (orig, frozen) for node in el.iter() if isinstance(node.tag, str)
+                   for v in node.attrib.values() if v.startswith("asset:")})
+    entry = {
+        "kind": kind,
+        "themed": orig.find("p:bgRef", NS) is not None or orig.find(".//a:schemeClr", NS) is not None,
+        "color": read_fill(bg_pr, theme)[1] or "" if bg_pr is not None else "",
+        "css": background_css(fill, theme),
+        "image": image,
+        "xml": xml,
+        "frozen": frozen_xml,
+        "assets": refs,
+    }
+    # -- both forms: the same theme reference (p:bgRef) means different fills under different themes --
+    return "bg" + hashlib.sha1((xml + "\n" + frozen_xml).encode()).hexdigest()[:12], entry
+
+
+def add_background(backgrounds: dict[str, Any] | None, owner, part, theme: Theme, assets, name: str,
+                   where: str, file_sha: str | None) -> str:
+    """Record the background of `owner` in `backgrounds` and return its id ('' if it has none)."""
+    if backgrounds is None:
+        return ""
+    got = read_background_entry(owner, part, theme, assets)
+    if got is None:
+        return ""
+    bid, entry = got
+    if bid in backgrounds:
+        backgrounds[bid]["usedBy"].append(name)
+    else:
+        backgrounds[bid] = {"name": name, "where": where, "file": file_sha or "", "usedBy": [name], **entry}
+    return bid
+
+
 def proxies_by_id(shapes) -> dict[int, Any]:
     out = {}
     for s in shapes:
@@ -615,7 +796,8 @@ def read_tree(slide_like, theme: Theme, schema, assets, file_sha, skip_placehold
     return elements
 
 
-def read_layout(layout, master_idx: int, theme: Theme, schema, assets, file_sha) -> dict[str, Any]:
+def read_layout(layout, master_idx: int, theme: Theme, schema, assets, file_sha,
+                backgrounds: dict[str, Any] | None = None) -> dict[str, Any]:
     element = layout._element
     out: dict[str, Any] = {
         "name": layout.name or "Layout",
@@ -627,6 +809,7 @@ def read_layout(layout, master_idx: int, theme: Theme, schema, assets, file_sha)
         "usedBySlides": len(layout.used_by_slides),
     }
     out.update(read_background(element.cSld, layout.part, theme, assets))
+    out["bg.library"] = add_background(backgrounds, element, layout.part, theme, assets, out["name"], "layout", file_sha)
     if file_sha:
         out["src"] = {"file": file_sha, "part": str(layout.part.partname)}
     return out
@@ -662,10 +845,13 @@ def read_presentation(prs, data: bytes, schema: dict[str, Any] | None = None) ->
     schema = schema or load_schema()
     sha = file_id(data)
     assets: dict[str, str] = {}
+    backgrounds: dict[str, Any] = {}
     masters, layouts = [], []
     for m_idx, master in enumerate(prs.slide_masters):
         theme = theme_for_master(master)
         bg = read_background(master._element.cSld, master.part, theme, assets)
+        bg["bg.library"] = add_background(backgrounds, master._element, master.part, theme, assets,
+                                          f"Slide master {m_idx + 1}", "master", sha)
         masters.append({
             "theme": theme.info(),
             "styles": master_styles(master, theme),
@@ -673,7 +859,10 @@ def read_presentation(prs, data: bytes, schema: dict[str, Any] | None = None) ->
             "overlay": read_tree(master, theme, schema, assets, None, skip_placeholders=True),
         })
         for layout in master.slide_layouts:
-            layouts.append(read_layout(layout, m_idx, theme, schema, assets, sha))
+            layouts.append(read_layout(layout, m_idx, theme, schema, assets, sha, backgrounds))
+    for n, slide in enumerate(prs.slides, 1):
+        theme = theme_for_master(slide.slide_layout.slide_master)
+        add_background(backgrounds, slide._element, slide.part, theme, assets, f"Slide {n}", "slide", sha)
     return {
         "file": sha,
         "width": round(prs.slide_width / EMU_PER_INCH, 3),
@@ -682,6 +871,7 @@ def read_presentation(prs, data: bytes, schema: dict[str, Any] | None = None) ->
         "masters": masters,
         "theme": masters[0]["theme"] if masters else {},
         "layouts": layouts,
+        "backgrounds": backgrounds,
         "assets": assets,
     }
 

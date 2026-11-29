@@ -161,7 +161,9 @@
     {"key": "name", "label": "Layout name", "type": "text", "default": "Custom Layout"},
     {"key": "showMaster", "label": "Show master slide graphics", "type": "checkbox", "default": true},
     {"key": "bg.type", "label": "Background", "type": "select",
-      "options": [["master", "Inherit from master"], ["solid", "Solid color"], ["picture", "Picture"], ["source", "As in original file"]], "default": "master"},
+      "options": [["master", "Inherit from master"], ["solid", "Solid color"], ["picture", "Picture"], ["library", "Saved background"], ["source", "As in original file"]], "default": "master"},
+    {"key": "bg.library", "label": "Saved background", "type": "select", "options": "@backgrounds", "default": "", "showIf": {"bg.type": ["library"]},
+      "hint": "Backgrounds saved from imported PowerPoint files (Template tab ▸ Saved backgrounds). They're stored in the design file."},
     {"key": "bg.color", "label": "Background color", "type": "color", "default": "#FFFFFF", "showIf": {"bg.type": ["solid"]}},
     {"key": "bg.image", "label": "Background image", "type": "image", "default": "", "showIf": {"bg.type": ["picture"]}}
   ],

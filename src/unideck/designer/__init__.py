@@ -18,6 +18,8 @@ or from Python / Jupyter::
 
 ``build`` / ``build_with_report`` turn a design (the dict or saved .design.json the GUI produces)
 into file bytes, and ``import_template`` reads an existing file's layouts as a design.
+``unideck.designer.design`` creates, edits, saves and builds design files, including the
+library of saved backgrounds.
 """
 
 from __future__ import annotations
@@ -26,9 +28,10 @@ import threading
 import webbrowser
 from typing import Optional
 
+from . import design
 from .builder import SpecError, build, build_with_report, import_template, open_presentation
 
-__all__ = ["SpecError", "build", "build_with_report", "import_template", "launch", "open_presentation", "stop"]
+__all__ = ["SpecError", "build", "design", "build_with_report", "import_template", "launch", "open_presentation", "stop"]
 
 _server = None
 _thread: Optional[threading.Thread] = None

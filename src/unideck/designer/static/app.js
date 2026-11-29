@@ -3,7 +3,10 @@
  * State model (also the saved design format and, with assets inlined, the build spec):
  *   doc = { app, version, name, slide:{width,height,preset}, output:{format,keepBuiltin,samples},
  *           defaults:{<defaultKey>:{<field>:value}}, layouts:[{id,name,showMaster,bg.*,elements:[...]}],
- *           base:{name,asset,info}|null, assets:{<id>:dataURL} }
+ *           base:{name,asset,info}|null, assets:{<id>:dataURL},
+ *           backgrounds:{<id>:{name,kind,css,image,xml,frozen,assets,file,source}}, masterBackground:<id>|'' }
+ * backgrounds is the library of saved backgrounds taken from imported files (see reader.py); a layout
+ * uses one with bg.type 'library' and bg.library <id>.
  * Element = flat object keyed by schema field keys, plus id/kind.
  * Images are stored once in doc.assets and referenced as "asset:<id>".
  */
@@ -105,7 +108,46 @@ function safeFileName(s) {
 // schema helpers
 // ------------------------------------------------------------------------------------------
 function options(f) {
+  if (f.options === '@backgrounds') return backgroundOptions();
   return typeof f.options === 'string' ? SCHEMA[f.options] : f.options || [];
+}
+
+// -- saved backgrounds --
+const BG_KIND_LABEL = { solid: 'solid', gradient: 'gradient', picture: 'picture', pattern: 'pattern', none: 'no fill' };
+function backgroundLabel(b) {
+  return `${b.name} · ${BG_KIND_LABEL[b.kind] || b.kind}${b.source ? ' · ' + b.source : ''}`;
+}
+function backgroundOptions() {
+  return [['', '— choose —'], ...Object.entries(doc.backgrounds || {}).map(([id, b]) => [id, backgroundLabel(b)])];
+}
+function bgEntry(id) {
+  if (!id) return null;
+  return (doc.backgrounds && doc.backgrounds[id]) || (activeCtx && activeCtx.backgrounds && activeCtx.backgrounds[id]) || null;
+}
+function paintSaved(node, b) {
+  const img = b.kind === 'picture' && b.image ? assetUrl(b.image) : '';
+  if (img) { node.style.backgroundImage = `url("${img}")`; node.style.backgroundSize = '100% 100%'; return true; }
+  if (b.css || b.color) { node.style.background = b.css || b.color; return true; }
+  return false;
+}
+function mergeBackgrounds(info, fileName) {
+  doc.backgrounds = doc.backgrounds || {};
+  let added = 0;
+  for (const [id, b] of Object.entries(info.backgrounds || {})) {
+    for (const a of b.assets || []) if (info.assets && info.assets[a] && !doc.assets[a]) doc.assets[a] = info.assets[a];
+    if (!doc.backgrounds[id]) { doc.backgrounds[id] = { ...b, source: fileName }; added++; }
+  }
+  return added;
+}
+function removeBackground(id) {
+  const users = doc.layouts.filter((l) => l['bg.type'] === 'library' && l['bg.library'] === id);
+  const onMaster = doc.masterBackground === id;
+  if ((users.length || onMaster) && !confirm(`${users.length + (onMaster ? 1 : 0)} layout(s) or the slide master use this background. Remove it anyway? They'll go back to the master background.`)) return;
+  for (const l of users) l['bg.type'] = 'master';
+  if (onMaster) doc.masterBackground = '';
+  delete doc.backgrounds[id];
+  commit();
+  renderAll();
 }
 function appliesTo(f, kind) {
   return f.kinds.includes('*') || f.kinds.includes(kind);
@@ -170,6 +212,8 @@ function ctxFor(lay, info = doc.base && doc.base.info) {
     styles: (m && m.styles) || null,
     bg: (m && m.bg) || null,
     overlay: (m && m.overlay) || [],
+    backgrounds: (info && info.backgrounds) || null,
+    assets: (info && info.assets) || null,
   };
 }
 function curCtx() {
@@ -273,7 +317,7 @@ function newDoc() {
     app: APP_ID, version: 1, name: 'My Template',
     slide: { preset: '16:9', width: 13.333, height: 7.5 },
     output: { format: 'pptx', keepBuiltin: false, samples: true },
-    defaults: {}, layouts: [], base: null, assets: {},
+    defaults: {}, layouts: [], base: null, assets: {}, backgrounds: {}, masterBackground: '',
   };
   doc = d;
   d.layouts.push(newLayout('Title Slide', LAYOUT_PRESETS['Title Slide']()));
@@ -289,7 +333,7 @@ function addAsset(dataUrl) {
 }
 function assetUrl(ref) {
   if (!ref) return '';
-  if (ref.startsWith('asset:')) return doc.assets[ref.slice(6)] || '';
+  if (ref.startsWith('asset:')) return doc.assets[ref.slice(6)] || (activeCtx && activeCtx.assets && activeCtx.assets[ref.slice(6)]) || '';
   return ref;
 }
 function referencedAssets() {
@@ -300,6 +344,7 @@ function referencedAssets() {
     for (const e of l.elements) add(e['picture.src']);
   }
   for (const d of Object.values(doc.defaults)) add(d['picture.src']);
+  for (const b of Object.values(doc.backgrounds || {})) for (const a of b.assets || []) used.add(a);
   if (doc.base) {
     used.add(doc.base.asset);
     for (const m of (doc.base.info && doc.base.info.masters) || []) {
@@ -377,6 +422,8 @@ function loadDesign(d) {
   doc = Object.assign(newDocShell(), d);
   doc.assets = d.assets || {};
   doc.defaults = d.defaults || {};
+  doc.backgrounds = d.backgrounds || {};
+  doc.masterBackground = d.masterBackground || '';
   for (const l of doc.layouts) {
     l.id = l.id || uid('L');
     for (const f of SCHEMA.layoutFields) if (!(f.key in l)) l[f.key] = clone(f.default);
@@ -394,7 +441,8 @@ function loadDesign(d) {
 }
 function newDocShell() {
   return { app: APP_ID, version: 1, name: 'My Template', slide: { preset: '16:9', width: 13.333, height: 7.5 },
-    output: { format: 'pptx', keepBuiltin: false, samples: true }, defaults: {}, layouts: [], base: null, assets: {} };
+    output: { format: 'pptx', keepBuiltin: false, samples: true }, defaults: {}, layouts: [], base: null, assets: {},
+    backgrounds: {}, masterBackground: '' };
 }
 
 // ------------------------------------------------------------------------------------------
@@ -665,6 +713,9 @@ function borderBox(ln) {
 
 function paintBackground(bg, spec) {
   const t = spec && spec['bg.type'];
+  const saved = (t === 'library' || t === 'source') && bgEntry(spec['bg.library']);
+  if (saved && paintSaved(bg, saved)) return true;
+  if (t === 'library') return false;
   if (t === 'solid' || (t === 'source' && spec['bg.color'])) bg.style.background = spec['bg.color'];
   else if (t === 'picture' && spec['bg.image']) bg.style.backgroundImage = `url("${assetUrl(spec['bg.image'])}")`;
   else return false;
@@ -672,13 +723,14 @@ function paintBackground(bg, spec) {
 }
 function renderBackground(lay) {
   const bg = h('div', { class: 'bg' });
-  if (!paintBackground(bg, lay) && !(lay['bg.type'] === 'master' && paintBackground(bg, curCtx().bg))) bg.style.background = '#ffffff';
+  const masterBg = !curCtx().foreign && bgEntry(doc.masterBackground);
+  if (!paintBackground(bg, lay) && !(lay['bg.type'] === 'master' && ((masterBg && paintSaved(bg, masterBg)) || paintBackground(bg, curCtx().bg)))) bg.style.background = '#ffffff';
   return bg;
 }
 
 function renderSlideInto(container, lay, ppi, interactive, info) {
   const prev = activeCtx;
-  activeCtx = info ? { ...ctxFor(lay, info), w: info.width, h: info.height } : ctxFor(lay);
+  activeCtx = info ? { ...ctxFor(lay, info), w: info.width, h: info.height, foreign: true } : ctxFor(lay);
   try {
     container.innerHTML = '';
     container.style.width = slideW() * ppi + 'px';
@@ -1577,6 +1629,7 @@ function renderLayoutPanel(panel) {
   panel.append(h('div', { class: 'panel-head' }, h('div', { class: 'title' }, lay.name), h('span', { class: 'muted small' }, `Layout ${ui.layoutIdx + 1} of ${doc.layouts.length}`)));
   const nodes = SCHEMA.layoutFields.filter((f) => visible(f, lay)).map((f) => fieldControl(f, () => lay[f.key], (val, final, rerender) => {
     lay[f.key] = val;
+    if (f.key === 'bg.type' && val === 'library' && !bgEntry(lay['bg.library'])) lay['bg.library'] = Object.keys(doc.backgrounds || {})[0] || '';
     if (final) commit();
     renderStage();
     if (final || f.key === 'name') renderLayoutList();
@@ -1701,6 +1754,36 @@ function renderTemplatePanel(panel) {
   }
   panel.append(groupSection('base', 'Base template', baseNodes));
 
+  // saved backgrounds
+  const lib = doc.backgrounds || {};
+  const ids = Object.keys(lib);
+  const list = h('div', { class: 'bg-lib' });
+  for (const id of ids) {
+    const b = lib[id];
+    const sw = h('span', { class: 'bg-swatch' });
+    paintSaved(sw, b);
+    const used = doc.layouts.filter((l) => l['bg.type'] === 'library' && l['bg.library'] === id).length;
+    list.append(h('div', { class: 'bg-item', title: `${b.name}: ${BG_KIND_LABEL[b.kind] || b.kind} from ${b.source || 'an imported file'} (${b.where || ''})` },
+      sw,
+      h('div', { class: 'bg-meta' }, h('div', { class: 'bg-name' }, b.name),
+        h('div', { class: 'muted small' }, `${BG_KIND_LABEL[b.kind] || b.kind}${b.source ? ' · ' + b.source : ''}${used ? ` · ${used} layout${used > 1 ? 's' : ''}` : ''}${doc.masterBackground === id ? ' · master' : ''}`)),
+      h('button', { type: 'button', class: 'icon', title: `Use on layout “${layout().name}”`, onclick: () => {
+        const lay = layout(); lay['bg.type'] = 'library'; lay['bg.library'] = id; commit(); renderAll();
+      } }, '⤵'),
+      h('button', { type: 'button', class: 'icon', title: 'Remove from the design', onclick: () => removeBackground(id) }, '✕')));
+  }
+  if (!ids.length) list.append(h('div', { class: 'muted small' }, 'None yet. Import layouts from a PowerPoint file, or add a file’s backgrounds below.'));
+  const libNodes = [
+    h('div', { class: 'field wide' }, h('div', { class: 'hint' }, 'Backgrounds from imported PowerPoint files (gradients, patterns, pictures, theme styles), kept in the design file. ⤵ puts one on the current layout; or choose Layout ▸ Background ▸ Saved background.'), list),
+    Object.assign(fieldControl({ key: 'masterBackground', label: 'Slide master background', type: 'select',
+      options: [['', doc.base ? 'Keep the base template’s' : 'Default (white)'], ...backgroundOptions().slice(1)] },
+      () => doc.masterBackground || '', (v) => { doc.masterBackground = v; commit(); renderAll(); }), { className: 'field wide' }),
+    h('div', { class: 'row', style: { padding: '0 14px 10px' } },
+      h('button', { type: 'button', title: 'Save the backgrounds of a .pptx/.potx in this design without importing its layouts', onclick: () => $('#fileBackgrounds').click() }, 'Add from a PowerPoint…')),
+  ];
+  ui.openGroups.bglib = ui.openGroups.bglib ?? true;
+  panel.append(groupSection('bglib', `Saved backgrounds (${ids.length})`, libNodes));
+
   // output
   const out = doc.output;
   const outNodes = [
@@ -1748,6 +1831,18 @@ function changeSlideSize(w, hh, preset) {
 // ------------------------------------------------------------------------------------------
 function buildSpec() {
   const spec = clone({ name: doc.name, slide: doc.slide, output: doc.output, layouts: doc.layouts });
+  // -- saved backgrounds in use, with their images --
+  const usedBg = new Set(doc.layouts.filter((l) => ['library', 'source'].includes(l['bg.type'])).map((l) => l['bg.library']));
+  if (doc.masterBackground) usedBg.add(doc.masterBackground);
+  spec.backgrounds = {};
+  spec.assets = {};
+  spec.masterBackground = doc.masterBackground || '';
+  for (const id of usedBg) {
+    const b = (doc.backgrounds || {})[id];
+    if (!b) continue;
+    spec.backgrounds[id] = clone(b);
+    for (const a of b.assets || []) if (doc.assets[a]) spec.assets[a] = doc.assets[a];
+  }
   if (doc.base && doc.base.info) {
     spec.imported = doc.base.importedLayouts || [];
     spec.importedFile = doc.base.info.file;
@@ -1767,6 +1862,7 @@ async function buildTemplate() {
     const missing = l.elements.find((e) => e.kind === 'picture' && !e['picture.src']);
     if (missing) { toast(`“${missing.name}” on layout “${l.name}” has no image.`, true); return; }
     if (l['bg.type'] === 'picture' && !l['bg.image']) { toast(`Layout “${l.name}” has a picture background but no image.`, true); return; }
+    if (l['bg.type'] === 'library' && !bgEntry(l['bg.library'])) { toast(`Layout “${l.name}” uses a saved background but none is chosen.`, true); return; }
   }
   const btn = $('#exportBtn');
   btn.disabled = true;
@@ -1833,7 +1929,8 @@ async function importRequest(dataUrl) {
 
 function setBase(name, dataUrl, info, importedLayouts) {
   Object.assign(doc.assets, info.assets || {}); // master graphics and imported pictures
-  const { layouts, assets, ...rest } = info;
+  const { layouts, assets, backgrounds, ...rest } = info;
+  mergeBackgrounds(info, name);
   rest.layoutNames = (layouts || []).map((l) => l.name);
   rest.layoutsUsed = Object.fromEntries((layouts || []).filter((l) => l.src && l.usedBySlides).map((l) => [l.src.part, l.usedBySlides]));
   doc.base = { name, asset: addAsset(dataUrl), info: rest, importedLayouts };
@@ -1959,8 +2056,10 @@ function applyImport(fileName, dataUrl, info, picked, mode, keepOthers) {
   const parts = picked.map((l) => l.src.part);
   if (mode === 'new') {
     const assets = doc.assets;
+    const backgrounds = doc.backgrounds || {};
     doc = newDocShell();
     doc.assets = assets;
+    doc.backgrounds = backgrounds; // saved backgrounds stay available
     doc.name = fileName.replace(/\.(pptx|potx)$/i, '') + ' (new template)';
     doc.slide = { preset: presetForSize(info.width, info.height), width: info.width, height: info.height };
     doc.output = { format: 'pptx', keepBuiltin: keepOthers, samples: false };
@@ -1984,6 +2083,7 @@ function applyImport(fileName, dataUrl, info, picked, mode, keepOthers) {
         l.elements = l.elements.filter((e) => e.kind !== 'preserved').map((e) => { const c = { ...e }; delete c.src; return c; });
       }
     }
+    mergeBackgrounds(info, fileName);
     doc.output.keepBuiltin = keepOthers;
     ui.layoutIdx = doc.layouts.length;
     doc.layouts.push(...layouts);
@@ -2156,6 +2256,22 @@ function bindEvents() {
     cb(await readFileAsDataURL(f));
   });
   $('#fileBase').addEventListener('change', (e) => { const f = e.target.files[0]; e.target.value = ''; if (f) loadBaseTemplate(f); });
+  $('#fileBackgrounds').addEventListener('change', async (e) => {
+    const f = e.target.files[0];
+    e.target.value = '';
+    if (!f) return;
+    $('#buildStatus').textContent = `Reading ${f.name}…`;
+    try {
+      const n = mergeBackgrounds(await importRequest(await readFileAsDataURL(f)), f.name);
+      commit();
+      renderAll();
+      toast(n ? `Saved ${n} background${n === 1 ? '' : 's'} from ${f.name}` : `No new backgrounds in ${f.name}`);
+    } catch (err) {
+      toast(`Could not read ${f.name}: ${err.message}`, true);
+    } finally {
+      $('#buildStatus').textContent = '';
+    }
+  });
   $('#fileOpen').addEventListener('change', async (e) => {
     const f = e.target.files[0];
     if (!f) return;

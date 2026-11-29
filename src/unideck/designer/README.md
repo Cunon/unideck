@@ -49,7 +49,29 @@ layouts keep their original position in the layout list, and new or duplicated l
 the end. Duplicating an imported layout clones the original. Copying an imported element to another layout copies its original XML.
 
 The canvas previews imported layouts with the file's real master: text styles, background and
-master graphics. Slides already in the file are kept. If you delete a placeholder those slides use,
+master graphics.
+
+## Saved backgrounds
+
+Every background in an imported file goes into the design's **background library**, saved in the
+`.design.json`. That includes the slide master, each layout and each slide, and every kind of fill:
+solid, picture, gradient, pattern, or a theme background style.
+
+- **Add from a PowerPoint…** (Template tab ▸ Saved backgrounds) adds a file's backgrounds without importing its layouts.
+- **Layout ▸ Background ▸ Saved background** (or ⤵ in the list) puts one on any layout, including new ones.
+- **Slide master background** puts one on the master.
+
+Each entry keeps the background's XML twice:
+- **As in the file:** used when the template is built on that same file, so the background comes out
+  identical, theme links included.
+- **Self-contained:** used on any other file. A theme background style (`p:bgRef`) is expanded to its
+  fill, and theme colors become RGB, so it looks the same everywhere.
+
+Images go in the design's assets. An imported layout rebuilt on a different base also keeps its
+background this way.
+
+From Python, `unideck.designer.design` does the same: `add_backgrounds`, `background_id`,
+`new_layout(..., background=id)`, `save_design`, `build_design`. Slides already in the file are kept. If you delete a placeholder those slides use,
 the export reports it.
 
 ## What you can design
@@ -112,6 +134,8 @@ element names, so `from_slide(..., names={"Caption": "caption"})` works with the
 ## Files
 
 - `__init__.py`: `launch()` / `stop()` and the Python API; `cli.py`: the `unideck-designer` command
+- `design.py`: create, edit, save and build design files from Python (also what `design_from_file` / the
+  background library use)
 - `server.py`: local HTTP server (`/api/build`, `/api/import`, static UI)
 - `builder.py`: spec → presentation. Creates `SlideLayoutPart`s, writes placeholder formatting to
   `a:lstStyle`/`a:bodyPr`, and handles fixed shapes, images and backgrounds. It edits imported
@@ -123,8 +147,9 @@ element names, so `from_slide(..., names={"Caption": "caption"})` works with the
 
 ## Limitations
 
-- The canvas preview approximates PowerPoint rendering. Gradients show as their first color, and
-  text with mixed formatting shows the first run's style. Kept elements show as labeled boxes. The
+- The canvas preview approximates PowerPoint rendering. Gradients and patterns in backgrounds are
+  approximated with CSS, gradients in shapes show as their first color, and text with mixed
+  formatting shows the first run's style. Kept elements show as labeled boxes. The
   exported file keeps the real formatting.
 - Imports cover slide layouts only. Turning an ordinary slide into a layout isn't supported yet.
 - Only the first slide master is edited. Lower outline levels reuse the level-1 settings, with

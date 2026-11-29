@@ -289,3 +289,135 @@ def test_launch_and_stop():
         assert designer.launch(open_browser=False) == url  # a second call reuses it
     finally:
         designer.stop()
+
+
+# -- saved backgrounds ------------------------------------------------------------------------
+
+def _set_bg(owner, inner):
+    from pptx.oxml import parse_xml
+    from pptx.oxml.ns import nsdecls
+
+    cSld = owner._element.cSld
+    for old in cSld.findall("p:bg", NS):
+        cSld.remove(old)
+    cSld.insert(0, parse_xml(f"<p:bg {nsdecls('p', 'a', 'r')}>{inner}</p:bg>"))
+
+
+@pytest.fixture
+def client_file():
+    """A 'client' file with a theme-linked gradient master, a picture, a theme background style
+    (p:bgRef) and a pattern on layouts, and a slide with its own solid background."""
+    import base64
+
+    prs = Presentation()
+    master = prs.slide_masters[0]
+    lay = {layout.name: layout for layout in master.slide_layouts}
+    _set_bg(master, '<p:bgPr><a:gradFill><a:gsLst><a:gs pos="0"><a:schemeClr val="accent1"><a:lumMod val="50000"/>'
+                    '</a:schemeClr></a:gs><a:gs pos="100000"><a:schemeClr val="accent1"/></a:gs></a:gsLst>'
+                    '<a:lin ang="5400000" scaled="0"/></a:gradFill><a:effectLst/></p:bgPr>')
+    png = base64.b64decode(_png_data_url("teal", (160, 90)).split(",")[1])
+    _, rId = lay["Title Slide"].part.get_or_add_image_part(io.BytesIO(png))
+    _set_bg(lay["Title Slide"], f'<p:bgPr><a:blipFill><a:blip r:embed="{rId}"/><a:stretch><a:fillRect/></a:stretch>'
+                                '</a:blipFill><a:effectLst/></p:bgPr>')
+    _set_bg(lay["Title and Content"], '<p:bgRef idx="1003"><a:schemeClr val="accent2"/></p:bgRef>')
+    _set_bg(lay["Section Header"], '<p:bgPr><a:pattFill prst="wdUpDiag"><a:fgClr><a:srgbClr val="D9E2F3"/></a:fgClr>'
+                                   '<a:bgClr><a:srgbClr val="FFFFFF"/></a:bgClr></a:pattFill><a:effectLst/></p:bgPr>')
+    slide = prs.slides.add_slide(lay["Title Only"])
+    slide.background.fill.solid()
+    slide.background.fill.fore_color.rgb = RGBColor(0xFF, 0xF4, 0xE0)
+    buf = io.BytesIO()
+    prs.save(buf)
+    return buf.getvalue(), png
+
+
+def _bg_of(blob, name):
+    prs = Presentation(io.BytesIO(blob))
+    owner = prs.slide_masters[0] if name == "master" else next(lo for lo in prs.slide_layouts if lo.name == name)
+    return owner, owner._element.cSld.find("p:bg", NS)
+
+
+def test_backgrounds_are_saved_and_reused_on_another_file(client_file, tmp_path):
+    from unideck.designer import design as td
+
+    data, png = client_file
+    d = td.new_design("Reuse", 10, 7.5)
+    added = td.add_backgrounds(d, data, "client.pptx")
+    kinds = {e["name"]: e["kind"] for e in d["backgrounds"].values()}
+    assert sorted(added.values()) == sorted(kinds) and kinds == {
+        "Slide master 1": "gradient", "Title Slide": "picture", "Title and Content": "gradient",
+        "Section Header": "pattern", "Slide 1": "solid"}
+    d["masterBackground"] = td.background_id(d, "Slide master 1")
+    d["layouts"] = [td.new_layout(n, background=td.background_id(d, n))
+                    for n in ("Title Slide", "Title and Content", "Section Header")] + [td.new_layout("Plain")]
+    path = td.save_design(d, tmp_path / "reuse.design.json")       # the JSON carries everything
+    blob, warnings = td.build_design(td.load_design(path))
+    assert warnings == []
+    # -- no base: the self-contained copies, with theme colors and the theme style resolved --
+    owner, bg = _bg_of(blob, "Title and Content")
+    assert bg.find("p:bgPr/a:gradFill", NS) is not None and bg.find(".//a:schemeClr", NS) is None
+    owner, bg = _bg_of(blob, "Title Slide")
+    assert owner.part.related_part(bg.find(".//a:blip", NS).get(
+        "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}embed")).blob == png
+    assert _bg_of(blob, "Section Header")[1].find("p:bgPr/a:pattFill", NS) is not None
+    assert _bg_of(blob, "master")[1].find("p:bgPr/a:gradFill/a:gsLst/a:gs/a:srgbClr", NS) is not None
+    assert _bg_of(blob, "Plain")[1] is None                          # inherits the master's
+
+
+def test_saved_background_is_exact_on_its_own_file(client_file):
+    from unideck.designer import design as td
+
+    data, _ = client_file
+    d = td.design_from_file(data, "client.pptx", ["Title Only"])
+    d["layouts"].append(td.new_layout("Agenda", background=td.background_id(d, "Title and Content")))
+    blob, _ = td.build_design(d)
+    _, bg = _bg_of(blob, "Agenda")
+    assert bg.find("p:bgRef", NS) is not None                        # same file: kept theme-linked
+    _, orig = _bg_of(data, "Title and Content")
+    assert etree.tostring(bg, method="c14n", exclusive=True) == etree.tostring(orig, method="c14n", exclusive=True)
+
+
+def test_imported_layout_rebuilt_on_another_base_keeps_its_background(client_file):
+    data, _ = client_file
+    info = designer.import_template(data)
+    lay = copy.deepcopy(next(lo for lo in info["layouts"] if lo["name"] == "Section Header"))
+    del lay["src"]                                                    # as "Add to current design" from another file
+    lay["elements"] = [e for e in lay["elements"] if e["kind"] != "preserved"]
+    for e in lay["elements"]:
+        e.pop("src", None)
+    assert lay["bg.type"] == "source" and lay["bg.library"]
+    spec = {"slide": {"width": 10, "height": 7.5}, "output": {"samples": False}, "layouts": [lay],
+            "backgrounds": info["backgrounds"], "assets": info["assets"]}
+    _, bg = _bg_of(designer.build(spec), "Section Header")
+    assert bg.find("p:bgPr/a:pattFill", NS) is not None
+
+
+def test_missing_saved_background_warns():
+    from unideck.designer import design as td
+
+    d = td.new_design()
+    d["layouts"] = [td.new_layout("X", background="bg-nope")]
+    _, warnings = td.build_design(d)
+    assert any("saved background" in w for w in warnings)
+
+
+def test_same_theme_reference_under_two_themes_is_two_backgrounds():
+    from unideck.designer import design as td
+
+    def file_with_accent1(hex_):
+        prs = Presentation()
+        master = prs.slide_masters[0]
+        _set_bg(master, '<p:bgRef idx="1001"><a:schemeClr val="accent1"/></p:bgRef>')
+        theme = next(r.target_part for r in master.part.rels.values() if r.reltype.endswith("/theme"))
+        root = etree.fromstring(theme.blob)
+        root.find(".//a:clrScheme/a:accent1/a:srgbClr", NS).set("val", hex_)
+        theme._blob = etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+        buf = io.BytesIO()
+        prs.save(buf)
+        return buf.getvalue()
+
+    d = td.new_design()
+    td.add_backgrounds(d, file_with_accent1("FF0000"), "red.pptx")
+    td.add_backgrounds(d, file_with_accent1("0000FF"), "blue.pptx")
+    masters = [e for e in d["backgrounds"].values() if e["where"] == "master"]
+    assert sorted(e["source"] for e in masters) == ["blue.pptx", "red.pptx"]
+    assert {e["color"].upper() for e in masters} == {"#FF0000", "#0000FF"}

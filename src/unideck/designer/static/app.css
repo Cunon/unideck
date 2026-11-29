@@ -219,6 +219,12 @@ details.group > summary::-webkit-details-marker { display: none; }
 .field.info { grid-column: 1 / -1; background: #fff8e6; border: 1px solid #f0dca8; border-radius: 6px; padding: 8px 10px; }
 .field.info .info-title { font-weight: 600; }
 .src-note { margin: 0 14px 8px; padding: 8px 10px; background: #f3f6ff; border: 1px solid #d5e0ff; border-radius: 6px; font-size: 12px; line-height: 1.45; }
+.bg-lib { display: flex; flex-direction: column; gap: 4px; margin-top: 6px; }
+.bg-item { display: flex; align-items: center; gap: 8px; padding: 3px 4px; border-radius: 6px; }
+.bg-item:hover { background: #f3f5f9; }
+.bg-swatch { flex: none; width: 48px; height: 27px; border-radius: 3px; background: #fff; box-shadow: inset 0 0 0 1px rgba(0,0,0,.15); }
+.bg-meta { flex: 1; min-width: 0; font-size: 12px; }
+.bg-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .src-note.warn { background: #fff8e6; border-color: #f0dca8; }
 
 /* ---- modal ---- */

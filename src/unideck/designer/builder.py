@@ -40,6 +40,7 @@ from pptx.oxml import parse_xml
 from pptx.oxml.ns import nsdecls, qn
 from pptx.oxml.shapes.autoshape import CT_Shape
 from pptx.oxml.shapes.connector import CT_Connector
+from pptx.parts.image import ImagePart
 from pptx.oxml.shapes.picture import CT_Picture
 from pptx.oxml.text import CT_TextBody
 from pptx.parts.slide import SlideLayoutPart
@@ -1119,6 +1120,8 @@ class BuildEnv:
         self.pristine: dict[str, Any] = {}
         self.originals: dict[str, dict[int, dict[str, Any]]] = {}
         self.meta: dict[str, dict[str, Any]] = {}
+        self.backgrounds: dict[str, dict[str, Any]] = {}  # the design's saved backgrounds
+        self.assets: dict[str, str] = {}  # images they use, by asset id
         if not base:
             return
         for m_idx, master in enumerate(prs.slide_masters):
@@ -1155,7 +1158,50 @@ def register_layout(prs, master, part) -> None:
     entry.set(qn("r:id"), rId)
 
 
-def add_empty_layout(prs, master, spec_layout: dict[str, Any]):
+def _image_rid(part, data_url: str) -> str:
+    """Relate an image (data URL) to `part`, reusing an identical image already in the package."""
+    blob = decode_data_url(data_url)
+    try:
+        return part.get_or_add_image_part(io.BytesIO(blob))[1]
+    except Exception:  # noqa: BLE001 - a format python-pptx can't identify (SVG, some EMF): add it as is
+        ct = data_url[5:data_url.index(";")] if data_url.startswith("data:") and ";" in data_url else "image/png"
+        ext = {"image/svg+xml": "svg", "image/x-emf": "emf", "image/x-wmf": "wmf"}.get(ct, ct.split("/")[-1])
+        package = part.package
+        image_part = ImagePart(package.next_image_partname(ext), ct, package, blob)
+        return part.relate_to(image_part, RT.IMAGE)
+
+
+def apply_saved_background(target, bid: str, env: "BuildEnv", label: str) -> bool:
+    """Give a layout or master the saved background `bid` from the design's background library.
+
+    The XML exactly as it was in its file is used when building on that same file; otherwise the
+    self-contained ("frozen") copy, whose theme colors and theme background style are resolved.
+    """
+    entry = env.backgrounds.get(bid) if bid else None
+    if not entry:
+        env.warnings.append(f"{label} uses a saved background that isn't in the design's background library.")
+        return False
+    same_file = bool(env.sha) and entry.get("file") == env.sha
+    xml = (entry.get("xml") if same_file else entry.get("frozen")) or entry.get("frozen") or entry.get("xml")
+    bg = parse_xml(xml)
+    for node in bg.iter():
+        if not isinstance(node.tag, str):
+            continue
+        for attr, val in list(node.attrib.items()):
+            if isinstance(val, str) and val.startswith("asset:"):
+                data = env.assets.get(val[6:])
+                if not data:
+                    env.warnings.append(f"{label}: an image of background “{entry.get('name')}” is missing.")
+                    del node.attrib[attr]
+                    continue
+                node.set(attr, _image_rid(target.part, data))
+    cSld = target._element.cSld
+    _remove(cSld, "bg")
+    cSld.insert(0, bg)
+    return True
+
+
+def add_empty_layout(prs, master, spec_layout: dict[str, Any], env: "BuildEnv | None" = None):
     package = prs.part.package
     element = parse_xml(LAYOUT_XML)
     partname = package.next_partname("/ppt/slideLayouts/slideLayout%d.xml")
@@ -1167,7 +1213,13 @@ def add_empty_layout(prs, master, spec_layout: dict[str, Any]):
     if spec_layout.get("showMaster") is False:
         element.set("showMasterSp", "0")
     spec_bg = dict(spec_layout)
-    if spec_bg.get("bg.type") == "source":
+    bid = spec_bg.get("bg.library") or ""
+    if env is not None and (spec_bg.get("bg.type") == "library" or (spec_bg.get("bg.type") == "source" and bid in env.backgrounds)):
+        # -- a saved background, or an imported layout's own background (now rebuilt elsewhere) --
+        if apply_saved_background(layout, bid, env, f"Layout “{layout.name}”"):
+            return layout
+        spec_bg["bg.type"] = "source"
+    if spec_bg.get("bg.type") in ("source", "library"):
         spec_bg["bg.type"] = "solid" if _hex(spec_bg.get("bg.color") or None) else "master"
     set_background(layout, spec_bg)
     return layout
@@ -1187,7 +1239,8 @@ def clone_layout(prs, env: BuildEnv, partname: str):
     return part.slide_layout
 
 
-def update_layout_props(layout, spec_layout: dict[str, Any], meta: dict[str, Any] | None) -> None:
+def update_layout_props(layout, spec_layout: dict[str, Any], meta: dict[str, Any] | None,
+                        env: "BuildEnv | None" = None) -> None:
     """Name, master graphics and background of an edited (imported) layout."""
     if meta is None:
         return
@@ -1199,7 +1252,10 @@ def update_layout_props(layout, spec_layout: dict[str, Any], meta: dict[str, Any
     if not bg_changed:
         return
     bg_type = spec_layout.get("bg.type") or "master"
-    if bg_type == "master":
+    bid = spec_layout.get("bg.library") or ""
+    if env is not None and (bg_type == "library" or (bg_type == "source" and bid in env.backgrounds)):
+        apply_saved_background(layout, bid, env, f"Layout “{layout.name}”")
+    elif bg_type == "master":
         _remove(layout._element.cSld, "bg")
     elif bg_type in ("solid", "picture"):
         if bg_type == "solid":
@@ -1425,6 +1481,8 @@ def build_with_report(spec: dict[str, Any], base_template_bytes: bytes | None = 
     prs = open_presentation(base_template_bytes)
     had_sld_id_lst = prs.part._element.find(qn("p:sldIdLst")) is not None
     env = BuildEnv(prs, base_template_bytes, schema)
+    env.backgrounds = spec.get("backgrounds") or {}
+    env.assets = spec.get("assets") or {}
 
     slide = spec.get("slide") or {}
     width, height = _num(slide.get("width")), _num(slide.get("height"))
@@ -1457,11 +1515,14 @@ def build_with_report(spec: dict[str, Any], base_template_bytes: bytes | None = 
                                     "original isn't in the base template.")
             m_idx = int(sl.get("master") or 0)
             master = masters[m_idx] if 0 <= m_idx < len(masters) else masters[0]
-            targets.append((sl, add_empty_layout(prs, master, sl), None))
+            targets.append((sl, add_empty_layout(prs, master, sl, env), None))
 
     for sl, layout, pn in targets:
         populate(layout, sl, env, pn)
-        update_layout_props(layout, sl, env.meta.get(pn) if pn else None)
+        update_layout_props(layout, sl, env.meta.get(pn) if pn else None, env)
+
+    if spec.get("masterBackground"):
+        apply_saved_background(masters[0], spec["masterBackground"], env, "The slide master")
 
     # -- base layouts that aren't part of the design --
     saved_base = spec.get("base") or {}
