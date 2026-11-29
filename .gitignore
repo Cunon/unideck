@@ -7,3 +7,4 @@ build/
 *.pptx
 !examples/template_*.pptx
 examples/demo_images/
+examples/designer_output/

@@ -35,6 +35,27 @@ complete, hands-on tutorial that builds a deck on a PowerPoint template: images
 of every kind, text and styling, Markdown, your own slide templates, slide
 templates copied from a slide, and more.
 
+## Template Designer
+
+unideck comes with a browser GUI for designing the PowerPoint template itself: slide layouts with
+placeholders, text boxes, shapes, lines and pictures, each fully formatted. It can also open an
+existing .pptx/.potx and edit its layouts in place.
+
+```bash
+unideck-designer          # or: python -m unideck.designer, or ./designer.sh from this repo
+```
+
+```python
+import unideck.designer
+unideck.designer.launch()   # from a notebook: runs in the background, opens a browser tab
+```
+
+Use what it exports with `Deck(template=..., title_layout=..., content_layout=...)`, and turn any
+other designed layout into a slide template with `SlideTemplate.from_slide` (the export includes a
+sample slide per layout for this). [`examples/Template_Designer_Demo.ipynb`](examples/Template_Designer_Demo.ipynb)
+walks through it, and [`src/unideck/designer/README.md`](src/unideck/designer/README.md) documents
+the designer.
+
 ## Slide types
 
 Every slide is made with `deck.add_slide(template, **options)`. `template` picks the
