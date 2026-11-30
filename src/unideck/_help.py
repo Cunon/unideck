@@ -148,6 +148,15 @@ def _find_template(key, deck=None):
     for number, (name, build) in enumerate(templates, 1):
         if name == key:
             return number, name, build
+    from .deck import _builder_names
+    from .templates import _template_key
+
+    if callable(key) and key in _builder_names:  # a built-in another template replaced
+        return None, _builder_names[key], key
+    if isinstance(key, str):
+        for number, (name, build) in enumerate(templates, 1):  # "two_images" for "Two Images"
+            if _template_key(name) == _template_key(key):
+                return number, name, build
     return None
 
 
@@ -188,7 +197,7 @@ def _custom_template_doc(template) -> str:
 
 def _copied_template_doc(template) -> str:
     """A docstring for a :class:`SlideTemplate` made by ``SlideTemplate.from_slide``."""
-    from .templates import ImageSlot
+    from .templates import ImageSlot, TableSlot
 
     path, index = template._origin
     lines = [
@@ -207,6 +216,9 @@ def _copied_template_doc(template) -> str:
         if isinstance(r, ImageSlot):
             lines += [f"{r.name}:", f"    Image slot {slot} {where}. None leaves it empty for :meth:`Slide.set_image`."]
             slot += 1
+        elif isinstance(r, TableSlot):
+            lines += [f"{r.name}:", f"    Table {where}: a Table, DataFrame, dict of columns or list of rows. "
+                                    f"Left out, :meth:`Slide.set_table` can add it."]
         else:
             lines += [f"{r.name}:", f"    Text {where}, styled as on the original. Left out, :meth:`Slide.set_text` can add it."]
     lines += ["notes:", "    Speaker notes."]

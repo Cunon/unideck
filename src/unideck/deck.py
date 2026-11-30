@@ -29,7 +29,7 @@ from .demo import fill_demo
 from .draw import TextMeasure
 from .images import ImageLike, render_image
 from .tables import Table, TableLike, TableShape, build_table, default_grid, found_tables
-from .templates import ImageSlot, SlideTemplate, TableSlot, TextBox
+from .templates import ImageSlot, SlideTemplate, TableSlot, TextBox, _template_key
 from .render import ENGINES, RenderError, grid, render_slides, show_image
 from .shapes import NO_CROP, ImageShape, TextBoxShape, found_shapes, place_picture, set_alt_text
 from .slide_copy import _PARAGRAPH, _bulleted, _put
@@ -124,7 +124,9 @@ class Slide:
     formatting, and :meth:`set_table` replaces a table's data.
     :meth:`add_text_box` adds a text box of your own. The python-pptx
     slide is ``.pptx``; any other
-    attribute (``shapes``, ``notes_slide``, ...) is looked up on it.
+    attribute (``shapes``, ``notes_slide``, ...) is looked up on it, and
+    failing that among the slide's options, so ``slide.caption`` is
+    ``slide.text_boxes["caption"]`` (or ``images`` or ``tables``).
 
     In Jupyter a slide shows a picture of itself when it ends a cell (see
     :meth:`Deck.render`).
@@ -643,10 +645,27 @@ class Slide:
         return buf.getvalue()
 
     def __getattr__(self, name):
+        # Anything else is the python-pptx slide's, or else one of the
+        # slide's options: slide.caption is slide.text_boxes["caption"].
         pptx = self.__dict__.get("pptx")
         if pptx is None:
             raise AttributeError(name)
-        return getattr(pptx, name)
+        try:
+            return getattr(pptx, name)
+        except AttributeError:
+            if name.startswith("_") or name in ("text_boxes", "images", "tables") or "_deck" not in self.__dict__:
+                raise  # those three failing inside must not come back here
+        options = []
+        for group in ("text_boxes", "images", "tables"):
+            try:
+                shapes = getattr(self, group)
+            except AttributeError:
+                continue
+            if name in shapes:
+                return shapes[name]
+            options += shapes
+        raise AttributeError(f"Slide has no attribute or option {name!r}"
+                             + (f"; its options are {', '.join(map(repr, options))}" if options else "")) from None
 
     def __repr__(self) -> str:
         filled = sum(p is not None for p in self._pictures)
@@ -676,6 +695,14 @@ class Deck:
         placeholders on them (position and text style) become the look of
         new slides made from the same layout. See :meth:`_pick_layout` for
         how layouts are chosen.
+
+        It can also be a Template Designer design: a ``.design.json`` file
+        or the design as a dict. The template is built from it, and each of
+        its layouts becomes a slide template named as the layout, with an
+        option per placeholder named as the placeholder (see
+        :meth:`SlideTemplate.from_layouts`). A layout named as a built-in
+        template ("title", "image", "two images", "image text", "text",
+        "table", in any case) replaces it under the same number.
     title_layout, content_layout:
         Name or index of the template layout to use for title slides and
         for every other slide, overriding the automatic choice.
@@ -750,12 +777,19 @@ class Deck:
     ) -> None:
         if template_text and template is None:
             raise ValueError("template_text puts text into a template's placeholders; pass template= too")
+        designed: Sequence[SlideTemplate] = ()
+        if isinstance(template, dict) or (isinstance(template, (str, os.PathLike))
+                                          and os.fspath(template).lower().endswith(".json")):
+            from .designer.design import deck_template  # the designer only loads when it's used
+
+            data, designed = deck_template(template)
+            template = io.BytesIO(data)
         self._setup(
             Presentation(template), path, templated=template is not None, keep_slides=False,
             title_layout=title_layout, content_layout=content_layout, theme=theme, widescreen=widescreen,
             dpi=dpi, close_figures=close_figures, render_engine=render_engine,
-            slide_templates=slide_templates, markdown=markdown, template_text=template_text, overflow=overflow,
-            placeholders=placeholders,
+            slide_templates=[*designed, *slide_templates], markdown=markdown, template_text=template_text,
+            overflow=overflow, placeholders=placeholders, replacing=len(designed),
         )
 
     @classmethod
@@ -815,7 +849,7 @@ class Deck:
 
     def _setup(self, prs, path, *, templated: bool, keep_slides: bool, title_layout, content_layout, theme,
                widescreen, dpi, close_figures, render_engine, slide_templates, markdown, template_text,
-               overflow, placeholders) -> None:
+               overflow, placeholders, replacing: int = 0) -> None:
         """Set the deck up around ``prs``, for :meth:`__init__` and
         :meth:`from_presentation`."""
         if render_engine not in ENGINES:
@@ -841,8 +875,8 @@ class Deck:
         self._prototypes = _take_prototypes(prs, remove=not keep_slides) if templated else {}
         self._slides: List[Slide] = [Slide(self, slide) for slide in prs.slides]
         self._slide_templates = list(_SLIDE_TEMPLATES.items())
-        for template in slide_templates:
-            self.add_slide_template(template)
+        for i, template in enumerate(slide_templates):  # the first `replacing` come from a design
+            self.add_slide_template(template, replace=i < replacing)
         if self._templated:
             self._title_layout = self._pick_layout(title_layout, title=True)
             self._content_layout = self._pick_layout(content_layout, title=False)
@@ -944,21 +978,33 @@ class Deck:
         slide._options = {n: v for n, v in options.items() if not _is_image_option(sig.parameters[n])}
         return slide
 
-    def add_slide_template(self, template: SlideTemplate) -> int:
+    def add_slide_template(self, template: SlideTemplate, *, replace: bool = False) -> int:
         """Register a :class:`SlideTemplate` and return its number.
 
         Numbers continue after the built-in templates (1 to 6), so the first
         template added is 7. After that :meth:`add_slide` takes the template's
         number or name. The style names its text boxes use must be in the
         deck's theme.
+
+        Names match ignoring case, spaces and underscores, so "Two Images"
+        is the built-in "two_images". With ``replace=True`` a template whose
+        name matches one the deck has (a built-in too) takes its place and
+        its number; otherwise that's an error.
         """
         if not isinstance(template, SlideTemplate):
             raise TypeError(f"add_slide_template takes a SlideTemplate, not {type(template).__name__}")
-        if any(name == template.name for name, _ in self._slide_templates):
-            raise ValueError(f"This deck already has a slide template named {template.name!r}")
+        key = _template_key(template.name)
+        same = next((i for i, (name, _) in enumerate(self._slide_templates) if _template_key(name) == key), None)
+        if same is not None and not replace:
+            have = self._slide_templates[same][0]
+            raise ValueError(f"This deck already has a slide template named {have!r}; "
+                             f"add_slide_template(..., replace=True) replaces it")
         for region in template.regions:
             if isinstance(region, TextBox):
                 self.theme.style(region.style)  # its style names must be the theme's
+        if same is not None:
+            self._slide_templates[same] = (template.name, template)
+            return same + 1
         self._slide_templates.append((template.name, template))
         return len(self._slide_templates)
 
@@ -969,7 +1015,7 @@ class Deck:
 
     def _find_template(self, template: TemplateRef):
         """The builder for ``template``: a number, a name or a SlideTemplate."""
-        if isinstance(template, SlideTemplate):
+        if isinstance(template, SlideTemplate) or template in _builder_names:  # a built-in, kept or replaced
             return template
         if isinstance(template, int) and not isinstance(template, bool):
             if 1 <= template <= len(self._slide_templates):
@@ -977,6 +1023,10 @@ class Deck:
             raise ValueError(f"No slide template {template}; this deck has {self._template_list()}")
         for name, build in self._slide_templates:
             if name == template:
+                return build
+        key = _template_key(str(template))
+        for name, build in self._slide_templates:  # "Two Images" for "two_images" and so on
+            if _template_key(name) == key:
                 return build
         close = difflib.get_close_matches(str(template), [name for name, _ in self._slide_templates], n=1)
         hint = f"; did you mean {close[0]!r}?" if close else ""
@@ -1289,11 +1339,14 @@ class Deck:
         slots, finishers = [], []
         names = (["title"] if source.title else []) + [r.name for r in template.regions]
         images = {r.name for r in template.regions if isinstance(r, ImageSlot)}
+        tables = {r.name for r in template.regions if isinstance(r, TableSlot)}
         values["title"] = title
         for name in names:
             if name in images:
                 slots.append((_Box(*source.box(name, size)), values.get(name)))
                 finishers.append(lambda pic, name=name: source.frame(pic, name, below[name]))
+            elif name in tables:
+                self._table(name, values.get(name), slide, _Box(*source.box(name, size)))
             else:
                 self._text(name, values.get(name), lambda t, name=name: self._copied_text(
                     slide, source, name, size, below[name], t))
@@ -1319,8 +1372,16 @@ class Deck:
         ``images`` may be a generator, so plots can be produced lazily and
         (with ``close_figures=True``) released as they are placed. ``titles``
         and ``takeaways`` give one title and one takeaway per slide.
-        An odd final image gets a slide of its own in the left slot.
+        An odd final image gets a slide of its own in the left slot. The
+        slides are "two_images" slides; if that template was replaced (see
+        :meth:`add_slide_template`) by one without ``left_image``,
+        ``right_image`` and (when given) ``takeaway`` options, the built-in
+        one is used.
         """
+        pairs = self._find_template("two_images")
+        needs = {"left_image", "right_image", "title"} | ({"takeaway"} if takeaways is not None else set())
+        if not needs <= set(inspect.signature(pairs).parameters):
+            pairs = Deck._two_images_slide  # replaced by a template without those options
         images = iter(images)
         titles = iter(titles) if titles is not None else None
         takeaways = iter(takeaways) if takeaways is not None else None
@@ -1331,15 +1392,11 @@ class Deck:
             pair = [self._render(image) for image in islice(images, 2)]
             if not pair:
                 return slides
-            slides.append(
-                self.add_slide(
-                    "two_images",
-                    left_image=pair[0],
-                    right_image=pair[1] if len(pair) > 1 else None,
-                    title=next(titles, None) if titles else None,
-                    takeaway=next(takeaways, None) if takeaways else None,
-                )
-            )
+            options = dict(left_image=pair[0], right_image=pair[1] if len(pair) > 1 else None,
+                           title=next(titles, None) if titles else None)
+            if takeaways is not None:
+                options["takeaway"] = next(takeaways, None)
+            slides.append(self.add_slide(pairs, **options))
 
     # ----------------------------------------------------------------- output
 

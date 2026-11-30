@@ -23,6 +23,21 @@ unideck.designer.launch()        # serves in a background thread and opens a bro
 unideck.designer.stop()
 ```
 
+### Windows, without the repository
+
+`designer.bat` (unideck root) is a double-click launcher that doesn't need the repo. It keeps its
+own Python environment in `%LOCALAPPDATA%\unideck-designer` and installs unideck from a
+`unideck-*.whl` next to it, from `%UNIDECK_SOURCE%`, or from the source folder it sits in.
+To hand it out, build the wheel and zip the two together:
+
+```sh
+python -m pip wheel --no-deps -w dist .     # dist/unideck-0.1.0-py3-none-any.whl
+```
+
+The user needs Python 3.9+ (python.org or `winget install Python.Python.3.12`) and internet on
+the first start. Replacing the wheel with a new build reinstalls it on the next start; `--reinstall`
+forces it. It accepts the same options as below, plus `designer.bat build my.design.json out.potx`.
+
 Options: `--port 9000`, `--no-browser`, `--quiet`, `--host` (default `127.0.0.1`, local only).
 `designer.sh` reuses a designer that's already running, passes options through, honours `PORT=9000`,
 and works through a symlink. The server only uses the standard library and python-pptx.
@@ -123,6 +138,27 @@ undo/redo, and Ctrl+wheel zoom.
   also returns the warnings).
 
 ## Using the templates with unideck
+
+Pass the design straight to a deck:
+
+```python
+deck = Deck("out.pptx", template="my.design.json")      # or the design dict
+slide = deck.add_slide("Two Charts", title="EGT", left_chart=fig1, right_chart=fig2, foot_note="Batch 7")
+slide.foot_note.font_size = 12                           # each placeholder is an attribute of the slide too
+slide.left_chart.fit = "cover"
+```
+
+- **Template names:** every layout becomes a slide template named as the layout. `add_slide` also finds it ignoring
+  case, spaces and underscores, so "Two Charts" or "two_charts".
+- **Replacing built-ins:** a layout named as a built-in template replaces it under the same number.
+  The built-ins are "title", "image", "two images", "image text", "text" and "table".
+- **Options:** each placeholder becomes the option named as the element. The name is lower-cased, and spaces and other characters become
+  underscores: "Left Chart" is `left_chart`, "Subtitle 2" is `subtitle_2`. The title placeholder is
+  always `title`.
+- **Kinds of option:** picture and chart placeholders take an image, table placeholders a table, and the others take
+  text. `deck.help("Two Charts")` lists them.
+- **Exported files:** for a `.pptx` exported with sample slides, `SlideTemplate.from_layouts(path)` gives the same
+  templates. Register them with `deck.add_slide_template(t, replace=True)`.
 
 [`examples/Template_Designer_Demo.ipynb`](../../../examples/Template_Designer_Demo.ipynb)
 builds a unideck `Deck` on an exported template. It covers `Deck(template=..., title_layout=...,

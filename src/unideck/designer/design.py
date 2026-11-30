@@ -22,8 +22,10 @@ from __future__ import annotations
 
 import base64
 import copy
+import io
 import json
 import uuid
+import warnings
 from pathlib import Path
 from typing import Any, Iterable
 
@@ -35,8 +37,8 @@ PPTX_TYPES = {
     ".potx": "application/vnd.openxmlformats-officedocument.presentationml.template",
 }
 
-__all__ = ["add_backgrounds", "background_id", "build_design", "design_from_file", "list_backgrounds",
-           "load_design", "new_design", "new_layout", "referenced_assets", "save_design"]
+__all__ = ["add_backgrounds", "background_id", "build_design", "deck_template", "design_from_file",
+           "list_backgrounds", "load_design", "new_design", "new_layout", "referenced_assets", "save_design"]
 
 
 def _uid(prefix: str = "") -> str:
@@ -218,3 +220,23 @@ def build_design(design: dict[str, Any], output: str | Path | None = None,
     if output is not None:
         Path(output).write_bytes(data)
     return data, warnings
+
+
+def deck_template(design: dict[str, Any] | str | Path) -> tuple[bytes, list]:
+    """The template file and slide templates for ``Deck(template=design)``.
+
+    ``design`` is a ``.design.json`` path or the design dict (left unchanged). The template is
+    built with a sample slide per layout, and each of the design's layouts becomes a
+    :class:`unideck.SlideTemplate` named as the layout, with an option per placeholder named as
+    the placeholder (see :meth:`unideck.SlideTemplate.from_layouts`). The builder's warnings
+    are raised as Python warnings. Returns ``(.pptx bytes, [SlideTemplate, ...])``.
+    """
+    from ..templates import SlideTemplate
+
+    spec = copy.deepcopy(design if isinstance(design, dict) else load_design(design))
+    spec.setdefault("output", {}).update(samples=True, format="pptx")
+    data, notes = build_design(spec)
+    for note in notes:
+        warnings.warn(f"Building the design's template: {note}", stacklevel=3)
+    names = list(dict.fromkeys(lay.get("name") or "" for lay in spec.get("layouts") or []))
+    return data, SlideTemplate.from_layouts(io.BytesIO(data), layouts=names) if names else []
