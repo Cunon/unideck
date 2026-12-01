@@ -31,6 +31,7 @@ from .images import ImageLike, render_image
 from .tables import Table, TableLike, TableShape, build_table, default_grid, found_tables
 from .templates import ImageSlot, SlideTemplate, TableSlot, TextBox, _template_key
 from .render import ENGINES, RenderError, grid, render_slides, show_image
+from .sections import DEFAULT_NAME, Section, assign_slides, read_sections, write_sections
 from .shapes import NO_CROP, ImageShape, TextBoxShape, found_shapes, place_picture, set_alt_text
 from .slide_copy import _PARAGRAPH, _bulleted, _put
 from .text import TextLike, fill_placeholder, fill_text_frame, first_line_format
@@ -874,6 +875,9 @@ class Deck:
         self._templated = templated
         self._prototypes = _take_prototypes(prs, remove=not keep_slides) if templated else {}
         self._slides: List[Slide] = [Slide(self, slide) for slide in prs.slides]
+        # The sections of the slides kept; a template's go with its slides.
+        self._sections: List[Section] = read_sections(self) if keep_slides else []
+        self._sync_sections()
         self._slide_templates = list(_SLIDE_TEMPLATES.items())
         for i, template in enumerate(slide_templates):  # the first `replacing` come from a design
             self.add_slide_template(template, replace=i < replacing)
@@ -973,6 +977,7 @@ class Deck:
             # Don't leave a half-made slide behind, e.g. after a bad style name.
             for extra in list(self.prs.slides)[made:]:
                 _drop_slide(self.prs, extra)
+            self._sync_sections()
             raise
         slide._template = build
         slide._options = {n: v for n, v in options.items() if not _is_image_option(sig.parameters[n])}
@@ -1398,6 +1403,170 @@ class Deck:
                 options["takeaway"] = next(takeaways, None)
             slides.append(self.add_slide(pairs, **options))
 
+    # --------------------------------------------------------------- sections
+
+    def add_section(self, name: str, *, start: Union[int, Slide, None] = None) -> Section:
+        """Start a PowerPoint section named ``name`` and return it.
+
+        Sections are PowerPoint's own named groups of slides, shown as
+        headings in the thumbnail pane and the slide sorter, where each can
+        be collapsed, moved or printed as a block (Home ▸ Section in
+        PowerPoint). They're listed in :attr:`sections`.
+
+        By default the section starts after the last slide, and every slide
+        added after it joins it, until the next ``add_section``. The section
+        is empty until then, and stays in the file even if no slide follows.
+
+        ``start`` (a :class:`Slide` or slide index) starts the section at a
+        slide already in the deck instead: it takes that slide and the ones
+        after it in the same section. Slides added later still join the last
+        section. Starting it at the first slide of a section leaves that
+        section empty, as PowerPoint does.
+
+        Slides ahead of the first section go into a section PowerPoint calls
+        "Default Section", made for them here as PowerPoint would.
+
+        Example
+        -------
+        ``deck.add_section("Results")``
+        ``deck.add_slide("image", image=fig, title="EGT")``   # in "Results"
+        ``deck.add_section("Appendix")``
+        ``deck.sections[0].name = "Main results"``           # rename one
+        """
+        self._sync_sections()
+        ids = [s.slide_id for s in self.prs.slides]
+        at = len(ids) if start is None else self._slide_indices(start)[0]
+        section = Section(self, name)  # checks the name before anything changes
+        if not self._sections:
+            if at:
+                self._sections.append(Section(self, DEFAULT_NAME, slide_ids=ids[:at]))
+            section._slide_ids = ids[at:]
+            self._sections.append(section)
+        elif start is None:
+            self._sections.append(section)
+        else:
+            first = ids[at]
+            owner = next(s for s in self._sections if first in s._slide_ids)
+            cut = owner._slide_ids.index(first)
+            section._slide_ids = owner._slide_ids[cut:]
+            del owner._slide_ids[cut:]
+            self._sections.insert(self._sections.index(owner) + 1, section)
+        self._sync_sections()
+        return section
+
+    @property
+    def sections(self) -> List[Section]:
+        """The deck's PowerPoint sections, in order (see :meth:`add_section`).
+        Each has a ``name`` (settable) and its ``slides``. A deck from
+        :meth:`from_presentation` starts with the presentation's sections;
+        a template's sections are dropped with its slides."""
+        self._sync_sections()
+        return list(self._sections)
+
+    def _sync_sections(self) -> None:
+        """Make every slide belong to one section and write the sections into
+        the presentation, so it's right however it's saved (see
+        :mod:`unideck.sections`)."""
+        ids = [s.slide_id for s in self.prs.slides]
+        assign_slides(self._sections, ids)
+        write_sections(self.prs._element, self._sections)
+        # Keep slides in presentation order, even after slides were moved through python-pptx.
+        position = {sid: i for i, sid in enumerate(ids)}
+        self._slides.sort(key=lambda s: position.get(s.pptx.slide_id, len(ids)))
+
+    def move_slide(self, slide: Union[int, Slide], to: Optional[int] = None, *,
+                   section: Union[Section, str, None] = None) -> None:
+        """Move ``slide`` (a :class:`Slide` or slide index) to position ``to``.
+
+        ``to`` is the slide's index once moved, counting from 0; negative
+        numbers count from the end, and None (the default) means last. The
+        slide joins the section it lands in: that of the slide now after it,
+        or, moved to the very end, that of the slide before it.
+
+        With ``section`` (a :class:`Section` or its name), the slide moves into
+        that section instead, and ``to`` is its index within the section (by
+        default, last). That's also how to put a slide into an empty section,
+        or at the boundary of two sections.
+
+        Example
+        -------
+        ``deck.move_slide(chart, 1)``                      # second slide
+        ``deck.move_slide(-1, 0, section="Appendix")``     # last slide opens the appendix
+        """
+        self._sync_sections()
+        ids = [s.slide_id for s in self.prs.slides]
+        sid = ids[self._slide_indices(slide)[0]]
+        target = self._own_section(section) if section is not None else None
+        if target is not None:
+            for s in self._sections:
+                if sid in s._slide_ids:
+                    s._slide_ids.remove(sid)
+            target._slide_ids.insert(_position(to, len(target._slide_ids), "the section"), sid)
+            order = [i for s in self._sections for i in s._slide_ids]
+        else:
+            order = [i for i in ids if i != sid]
+            at = _position(to, len(order), "the deck")
+            order.insert(at, sid)
+            if self._sections:
+                neighbor = order[at + 1] if at + 1 < len(order) else order[at - 1] if at else None
+                if neighbor is not None:
+                    for s in self._sections:
+                        if sid in s._slide_ids:
+                            s._slide_ids.remove(sid)
+                    next(s for s in self._sections if neighbor in s._slide_ids)._slide_ids.append(sid)
+        self._reorder(order)
+
+    def move_section(self, section: Union[Section, str], to: int) -> None:
+        """Move ``section`` (a :class:`Section` or its name) and all its
+        slides, as a block, to position ``to`` among the sections, counting
+        from 0; negative numbers count from the end.
+
+        Example
+        -------
+        ``deck.move_section("Appendix", 0)``    # make it the first section
+        ``deck.move_section(deck.sections[0], -1)``
+        """
+        self._sync_sections()
+        section = self._own_section(section)
+        self._sections.remove(section)
+        self._sections.insert(_position(to, len(self._sections), "the sections"), section)
+        self._reorder([i for s in self._sections for i in s._slide_ids])
+
+    def _own_section(self, section: Union[Section, str]) -> Section:
+        """``section``, or the first of the deck's sections named so."""
+        if isinstance(section, str):
+            found = next((s for s in self._sections if s._name == section), None)
+            if found is None:
+                names = ", ".join(repr(s._name) for s in self._sections) or "none yet"
+                raise ValueError(f"No section named {section!r}; the deck's sections are {names}")
+            return found
+        if not isinstance(section, Section):
+            raise TypeError(f"Expected a Section or a section's name, not {type(section).__name__}")
+        if section._deck is not self or section not in self._sections:
+            raise ValueError("That section isn't one of this deck's")
+        return section
+
+    def _reorder(self, order: List[int]) -> None:
+        """Put the presentation's slides in the order of the slide ids ``order``."""
+        id_list = self.prs.slides._sldIdLst
+        by_id = {el.id: el for el in id_list}
+        for el in list(id_list):
+            id_list.remove(el)
+        for sid in order:
+            id_list.append(by_id[sid])
+        self._sync_sections()
+
+    def _add_to_section(self, pptx_slide) -> None:
+        """Put a slide just added into the last section, if there is one."""
+        if not self._sections:
+            return
+        sid = pptx_slide.slide_id
+        for section in self._sections:
+            if sid in section._slide_ids:  # an id python-pptx reused after a slide was taken out
+                section._slide_ids.remove(sid)
+        self._sections[-1]._slide_ids.append(sid)
+        self._sync_sections()
+
     # ----------------------------------------------------------------- output
 
     def save(self, path: Optional[PathLike] = None) -> PathLike:
@@ -1409,6 +1578,7 @@ class Deck:
         path = path or self.path
         if path is None:
             raise ValueError("No path given to save() and none set on the Deck")
+        self._sync_sections()
         self.prs.save(path)
         self.path = path
         return path
@@ -1540,10 +1710,12 @@ class Deck:
             for slide in made:
                 _drop_slide(self.prs, slide.pptx)
                 self._slides.remove(slide)
+            self._sync_sections()
 
     @property
     def slides(self) -> List[Slide]:
         """Every slide added so far, in order."""
+        self._sync_sections()  # catches up with slides moved through python-pptx
         return list(self._slides)
 
     def help(self, topic: Optional[str] = None) -> None:
@@ -1886,6 +2058,7 @@ class Deck:
             if spot.shape is not None:
                 self._fit_table(slide, spot.shape, spot.box.height, len(self._slides))
         self._slides.append(wrapped)
+        self._add_to_section(slide)
         return wrapped
 
     def _fit_text(self, slide, shapes, index: Optional[int]) -> None:
@@ -2159,6 +2332,18 @@ def _empty_text_placeholder(slide, shape, key) -> None:
 def _placeholder_key(layout, ph):
     fmt = ph.placeholder_format
     return layout.part.partname, fmt.type, fmt.idx
+
+
+def _position(to: Optional[int], count: int, where: str) -> int:
+    """Where to insert into a list of ``count`` items so the new one ends
+    up at index ``to`` (negative counts from the end; None means last)."""
+    if to is None:
+        return count
+    if not isinstance(to, numbers.Integral) or isinstance(to, bool):
+        raise TypeError(f"to must be an index (an int), not {type(to).__name__}")
+    if not -count - 1 <= to <= count:
+        raise IndexError(f"to={to} is out of range for {where}: use 0 to {count}, or -1 to {-count - 1}")
+    return to % (count + 1)
 
 
 def _drop_slide(prs, slide) -> None:

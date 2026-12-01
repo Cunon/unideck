@@ -114,8 +114,9 @@ def _classes():
 # of every list still shows, under "Other", so nothing new is silently hidden.
 _CATEGORIES = [
     ("From python-pptx", "Deck", ["from_presentation"]),
-    ("Slides","Deck", ["add_slide", "add_slide_template", "slide_templates"]),
+    ("Slides","Deck", ["add_slide", "move_slide", "add_slide_template", "slide_templates"]),
     ("Batches", "Deck", ["add_image_pairs"]),
+    ("Sections", "Deck", ["add_section", "sections", "move_section"]),
     ("Output & preview", "Deck", ["save", "render", "show", "render_template", "show_template", "slides"]),
     ("Slide (returned by add_slide)", "Slide",
      ["set_image", "clear_image", "set_text", "set_table", "add_text_box", "text_boxes", "images", "tables", "slots", "pictures", "slide_template", "help", "render", "show"]),

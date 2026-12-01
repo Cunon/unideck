@@ -496,6 +496,57 @@ gets its own slide). `titles` and `takeaways` are one per slide.
 Combined with `close_figures=True`, plots can be generated, placed and freed
 one at a time.
 
+### Sections
+
+`deck.add_section(name)` starts a native PowerPoint section: a named group
+of slides that shows as a heading in the thumbnail pane and slide sorter,
+where it can be collapsed, moved or printed as a block. Every slide added
+after it joins it, until the next `add_section`:
+
+```python
+deck.add_slide("title", title="Engine review")   # goes in "Default Section", as PowerPoint names it
+deck.add_section("Results")
+deck.add_slide("image", image=fig, title="EGT")
+deck.add_section("Appendix")
+deck.add_slide("table", table=df, title="Raw data")
+
+deck.sections                        # [Section('Default Section', 1 slide), Section('Results', 1 slide), ...]
+deck.sections[1].name = "Main results"   # rename
+deck.sections[1].slides              # its Slide objects
+```
+
+- `start=` (a `Slide` or slide index) starts the section at a slide already
+  in the deck instead, splitting the section that slide was in.
+- `Deck.from_presentation` keeps the presentation's sections and adds to the
+  last one. A template's sections are dropped along with its slides.
+- A section with no slides stays in the file as an empty heading.
+
+### Moving slides and sections
+
+```python
+deck.move_slide(chart, 1)                     # a Slide or slide index, to its new index
+deck.move_slide(-1, 0, section="Appendix")    # into a section, at an index within it
+deck.move_section("Appendix", 0)              # a section and all its slides, as a block
+```
+
+- `move_slide(slide, to=None)`: `to` is the slide's index once moved, with
+  negative numbers counting from the end and None meaning last. The slide
+  joins the section it lands in: the section of the slide now after it, or,
+  if it's moved to the very end, the section of the slide before it.
+- `move_slide(slide, to=None, section=...)` moves the slide into that section
+  (a `Section` or its name), with `to` counting within the section. Use this
+  to fill an empty section, or to place a slide at the end of one section
+  rather than the start of the next.
+- `move_section(section, to)`: `to` is the section's new index among the sections.
+- New slides still join the last section in the list after a move.
+- Slides reordered through python-pptx directly are picked up too: `deck.slides`
+  follows the new order, and a slide moved into another section's slides
+  joins that section, so every section stays one unbroken run of slides.
+
+These are PowerPoint's own sections, not slides. For a divider slide, use a
+`"title"` slide or a layout made from the Template Designer's "Section
+Header" preset.
+
 ## Tables
 
 A table slide takes its data as `table`, and a `TableSlot` region of your
