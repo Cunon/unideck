@@ -701,9 +701,13 @@ class Deck:
         or the design as a dict. The template is built from it, and each of
         its layouts becomes a slide template named as the layout, with an
         option per placeholder named as the placeholder (see
-        :meth:`SlideTemplate.from_layouts`). A layout named as a built-in
-        template ("title", "image", "two images", "image text", "text",
-        "table", in any case) replaces it under the same number.
+        :meth:`SlideTemplate.from_layouts`). These replace the built-in
+        templates: the design's layouts are templates 1, 2, ... in the
+        design's order, and "title", "image" and the rest are gone unless
+        a layout has that name (in any case, "Two Images" for "two_images").
+        ``builtin_templates=True`` keeps the built-ins as 1 to 6, the
+        design's layouts following them or, named as a built-in, taking
+        its place.
     title_layout, content_layout:
         Name or index of the template layout to use for title slides and
         for every other slide, overriding the automatic choice.
@@ -748,6 +752,11 @@ class Deck:
         takeaways and further text boxes keep the theme's look. Plain
         strings stay paragraphs and lists stay bullets. Can be changed
         later through the attribute of the same name.
+    builtin_templates:
+        Whether the deck has the built-in slide templates ("title",
+        "image", "two_images", "image_text", "text", "table"). Default:
+        yes, unless ``template`` is a Template Designer design (which
+        replaces them; see ``template``) with a layout to fill in.
     overflow:
         What to do about text too tall for its box, measured as the
         built-in renderer lays it out (so with the fonts installed here):
@@ -775,6 +784,7 @@ class Deck:
         template_text: bool = False,
         overflow: str = "warn",
         placeholders: bool = False,
+        builtin_templates: Optional[bool] = None,
     ) -> None:
         if template_text and template is None:
             raise ValueError("template_text puts text into a template's placeholders; pass template= too")
@@ -785,12 +795,14 @@ class Deck:
 
             data, designed = deck_template(template)
             template = io.BytesIO(data)
+        if builtin_templates is None:
+            builtin_templates = not designed
         self._setup(
             Presentation(template), path, templated=template is not None, keep_slides=False,
             title_layout=title_layout, content_layout=content_layout, theme=theme, widescreen=widescreen,
             dpi=dpi, close_figures=close_figures, render_engine=render_engine,
             slide_templates=[*designed, *slide_templates], markdown=markdown, template_text=template_text,
-            overflow=overflow, placeholders=placeholders, replacing=len(designed),
+            overflow=overflow, placeholders=placeholders, replacing=len(designed), builtins=builtin_templates,
         )
 
     @classmethod
@@ -850,7 +862,7 @@ class Deck:
 
     def _setup(self, prs, path, *, templated: bool, keep_slides: bool, title_layout, content_layout, theme,
                widescreen, dpi, close_figures, render_engine, slide_templates, markdown, template_text,
-               overflow, placeholders, replacing: int = 0) -> None:
+               overflow, placeholders, replacing: int = 0, builtins: bool = True) -> None:
         """Set the deck up around ``prs``, for :meth:`__init__` and
         :meth:`from_presentation`."""
         if render_engine not in ENGINES:
@@ -878,7 +890,7 @@ class Deck:
         # The sections of the slides kept; a template's go with its slides.
         self._sections: List[Section] = read_sections(self) if keep_slides else []
         self._sync_sections()
-        self._slide_templates = list(_SLIDE_TEMPLATES.items())
+        self._slide_templates = list(_SLIDE_TEMPLATES.items()) if builtins else []
         for i, template in enumerate(slide_templates):  # the first `replacing` come from a design
             self.add_slide_template(template, replace=i < replacing)
         if self._templated:
@@ -986,8 +998,8 @@ class Deck:
     def add_slide_template(self, template: SlideTemplate, *, replace: bool = False) -> int:
         """Register a :class:`SlideTemplate` and return its number.
 
-        Numbers continue after the built-in templates (1 to 6), so the first
-        template added is 7. After that :meth:`add_slide` takes the template's
+        Numbers continue after the deck's templates: the built-ins are 1 to
+        6, so the first template added to a plain deck is 7. After that :meth:`add_slide` takes the template's
         number or name. The style names its text boxes use must be in the
         deck's theme.
 

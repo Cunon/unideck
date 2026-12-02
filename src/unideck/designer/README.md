@@ -117,7 +117,7 @@ Other panels:
 
 - **Layout**: name, background (master, solid color or picture), show/hide master graphics, plus duplicate, reorder and delete.
 - **Defaults**: the formatting that new elements of each type start with, e.g. every new text box in 14 pt Georgia. "Set as default" on the Format panel copies the selected element's formatting. "Apply to this layout" / "Apply to all layouts" restyles existing elements.
-- **Template**: slide size, file type (`.pptx`/`.potx`), whether to keep the standard layouts, and whether to add a sample slide per layout. You can also pick a **base template** (`.pptx`/`.potx`) whose slide master, theme colors and fonts are reused. Your layouts are added after its existing layouts; untick "Keep…" to drop the ones no slide uses. Slides already in the base file are kept.
+- **Template**: slide size, file type (`.pptx`/`.potx`), whether to keep the standard layouts, and whether to add a sample slide per layout. Each sample slide shows the placeholders’ prompt text and a yellow “Template: <name>” label in the top right corner; the label is not part of the layout, and `SlideTemplate.from_slide`/`from_layouts` leave it out. You can also pick a **base template** (`.pptx`/`.potx`) whose slide master, theme colors and fonts are reused. Your layouts are added after its existing layouts; untick "Keep…" to drop the ones no slide uses. Slides already in the base file are kept.
 
 Canvas: drag to move, handles to resize, marquee or Shift/Ctrl-click to multi-select. Moves snap
 to slide edges and centre and to other elements (hold Alt to disable snapping). There's an optional
@@ -150,8 +150,10 @@ slide.left_chart.fit = "cover"
 
 - **Template names:** every layout becomes a slide template named as the layout. `add_slide` also finds it ignoring
   case, spaces and underscores, so "Two Charts" or "two_charts".
-- **Replacing built-ins:** a layout named as a built-in template replaces it under the same number.
-  The built-ins are "title", "image", "two images", "image text", "text" and "table".
+- **Replacing built-ins:** the design's layouts replace unideck's built-in templates ("title", "image",
+  "two images", "image text", "text" and "table"), numbered 1, 2, ... in the design's order. Pass
+  `Deck(template=..., builtin_templates=True)` to keep the built-ins as 1–6. Then the design's layouts come after them,
+  and a layout named as a built-in takes its place and number.
 - **Options:** each placeholder becomes the option named as the element. The name is lower-cased, and spaces and other characters become
   underscores: "Left Chart" is `left_chart`, "Subtitle 2" is `subtitle_2`. The title placeholder is
   always `title`.

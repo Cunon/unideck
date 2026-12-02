@@ -12,12 +12,13 @@ from lxml import etree
 from PIL import Image
 from pptx import Presentation
 from pptx.dml.color import RGBColor
+from pptx.enum.dml import MSO_FILL
 from pptx.enum.shapes import MSO_SHAPE
 from pptx.util import Inches, Pt
 
 import unideck.designer as designer
 from unideck import Deck, SlideTemplate
-from unideck.designer import cli
+from unideck.designer import builder, cli
 from unideck.designer.server import make_server
 
 NS = {"a": "http://schemas.openxmlformats.org/drawingml/2006/main",
@@ -139,6 +140,62 @@ def test_build_makes_layouts_that_slides_inherit_from(spec):
     # -- one sample slide per layout, its placeholders named as in the designer --
     assert [s.slide_layout.name for s in prs.slides] == ["Cover", "Figure"]
     assert {ph.name for ph in prs.slides[1].placeholders} == {"Title", "Picture", "Caption"}
+
+
+def test_sample_slides_show_prompts_and_a_template_label(spec):
+    figure = spec["layouts"][1]["elements"]
+    figure[0]["ph.prompt"] = "Figure title goes here"
+    figure[2]["ph.prompt"] = "What the figure shows\n\tA detail"
+    prs = Presentation(io.BytesIO(designer.build(spec)))
+    cover, fig = prs.slides
+    by_name = {s.name: s for s in fig.shapes}
+    assert by_name["Title"].text_frame.text == "Figure title goes here"
+    caption = by_name["Caption"].text_frame.paragraphs
+    assert [(p.text, p.level) for p in caption] == [("What the figure shows", 0), ("A detail", 1)]
+    assert by_name["Picture"].text_frame.text == ""  # pictures keep their icon to click
+    # -- no prompt set: the designer's default prompt for the type --
+    assert {s.name: s.text_frame.text for s in cover.placeholders}["Subtitle"] == "Click to add subtitle"
+    for slide, layout_name in ((cover, "Cover"), (fig, "Figure")):
+        label = next(s for s in slide.shapes if s.name == builder.SAMPLE_LABEL_NAME)
+        assert not label.is_placeholder
+        assert label.text_frame.text == f"Template: {layout_name}"
+        assert label.fill.type == MSO_FILL.SOLID
+        assert label.left + label.width <= prs.slide_width
+
+
+def test_template_copied_from_a_sample_slide_leaves_out_the_label(spec):
+    prs = Presentation(io.BytesIO(designer.build(spec)))
+    template = SlideTemplate.from_slide(prs, 1)
+    assert [r.name for r in template.regions] == ["image", "text"]  # the picture and caption placeholders
+
+
+def test_shrink_on_overflow_stores_how_far_the_text_shrinks():
+    long = "A long run of words that will not fit in a small box at this size. " * 3
+    box = {"kind": "textbox", "x": 1, "y": 1, "w": 4, "h": 1.5, "font.size": 24, "frame.autofit": "shrink"}
+    spec = {"slide": {"width": 13.333, "height": 7.5}, "output": {"samples": False}, "layouts": [
+        {"name": "Fit", "elements": [{**box, "name": "Long", "text.content": long},
+                                     {**box, "name": "Short", "text.content": "Fits", "x": 6},
+                                     {**box, "name": "Shape", "kind": "shape", "text.content": long, "y": 4}]}]}
+    layout = Presentation(io.BytesIO(designer.build(spec))).slide_layouts[0]
+    fit = {s.name: s._element.find(".//a:normAutofit", NS) for s in layout.shapes}
+    assert 50000 <= int(fit["Long"].get("fontScale")) < 100000  # -- PowerPoint shows it shrunk as is
+    assert int(fit["Shape"].get("fontScale")) < 100000
+    assert fit["Short"].get("fontScale") is None  # -- fits: left at full size
+
+
+def test_editing_a_shrinking_text_box_in_place_refits_it(rich_base):
+    info = designer.import_template(rich_base)
+    lay = copy.deepcopy(next(lay for lay in info["layouts"] if lay["name"] == "Title and Content"))
+    lay["elements"].append({"kind": "textbox", "name": "Long", "x": 1, "y": 1, "w": 3, "h": 1, "font.size": 24,
+                            "frame.autofit": "shrink", "text.content": "Short"})
+    built = designer.build(_import_spec(info, [lay]), rich_base)
+    info = designer.import_template(built)
+    lay = next(lay for lay in info["layouts"] if lay["name"] == "Title and Content")
+    next(e for e in lay["elements"] if e["name"] == "Long")["text.content"] = "Far too many words for this box. " * 4
+    out = designer.build(_import_spec(info, [lay]), built)  # -- edits the text box in place
+    layout = Presentation(io.BytesIO(out)).slide_layouts.get_by_name("Title and Content")
+    shape = next(s for s in layout.shapes if s.name == "Long")
+    assert int(shape._element.find(".//a:normAutofit", NS).get("fontScale")) < 100000
 
 
 def test_build_rejects_two_titles(spec):

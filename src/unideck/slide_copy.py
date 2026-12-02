@@ -21,6 +21,8 @@ from pptx.parts.image import ImagePart
 
 from .draw import _NS, _placeholder_key, _placeholders, master_text_style, placeholder_bases
 
+SAMPLE_LABEL_NAME = "unideck sample label"  # as in designer/builder.py
+
 Box = Tuple[int, int, int, int]  # left, top, width, height in EMU
 
 _SHAPES = {"sp", "pic", "grpSp", "cxnSp", "graphicFrame"}
@@ -210,6 +212,8 @@ class SlideCopy:
     def _take_slide(self, slide, names: Dict[str, Optional[str]]) -> None:
         """Sort the slide's shapes into fixed ones and options."""
         found = [(el, _name(el)) for el in slide._element.find("p:cSld/p:spTree", _NS) if _local(el) in _SHAPES]
+        # The label the template designer puts on its sample slides isn't part of the design.
+        found = [(el, name) for el, name in found if name != SAMPLE_LABEL_NAME or name in names]
         unknown = set(names) - {name for _, name in found}
         if unknown:
             have = ", ".join(repr(name) for _, name in found) or "none"
@@ -551,11 +555,12 @@ def options(slide, exclude=()) -> List[Tuple[str, str, object]]:
     """``(option name, role, shape)`` for each top-level shape of a
     python-pptx ``slide`` that :meth:`SlideTemplate.from_slide` would make
     an option, named as it would name them, in reading order, but for the
-    shapes whose ids are in ``exclude``. Roles are "image" and "text"."""
+    shapes whose ids are in ``exclude`` and the designer's sample label.
+    Roles are "image" and "text"."""
     taken = []
     for shape in slide.shapes:
         el = shape._element
-        role = None if _hidden(el) or shape.shape_id in exclude else _role(el)
+        role = None if _hidden(el) or shape.shape_id in exclude or shape.name == SAMPLE_LABEL_NAME else _role(el)
         if role is not None:
             box = tuple(getattr(shape, side) or 0 for side in ("left", "top", "width", "height"))
             taken.append((shape, el, role, None, box))

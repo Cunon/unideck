@@ -47,9 +47,8 @@ def test_design_layouts_become_templates_named_by_layout_and_placeholder(design,
     with pytest.warns(UserWarning, match="'Tag only' has nothing to fill in"):
         deck = Deck(template=path)
     assert design == before
-    # "Two Images" replaces the built-in "two_images" under its number; the rest are added
-    assert deck.slide_templates == {1: "title", 2: "image", 3: "Two Images", 4: "image_text", 5: "text",
-                                    6: "table", 7: "Chart and Table"}
+    # the design's layouts replace the built-ins, numbered in the design's order
+    assert deck.slide_templates == {1: "Two Images", 2: "Chart and Table"}
     chart = deck._find_template("Chart and Table")
     kinds = {r.name: type(r) for r in chart.regions}
     assert kinds == {"main_chart": ImageSlot, "data_table": TableSlot, "foot_note": TextBox}
@@ -68,16 +67,38 @@ def test_design_layouts_become_templates_named_by_layout_and_placeholder(design,
     texts = [sh.text_frame.text for sh in slide.pptx.shapes if sh.has_text_frame]
     assert "Batch 8" in texts and "EGT" in texts
 
-    pair = deck.add_slide(3, title="Pair", left_image=_png(), right_image=_png("red"))
+    pair = deck.add_slide(1, title="Pair", left_image=_png(), right_image=_png("red"))
     assert pair.slide_template == "Two Images" and pair.slots == 2
     assert deck.add_slide("two_images").slide_template == "Two Images"
     deck.save(tmp_path / "deck.pptx")
     assert len(Presentation(tmp_path / "deck.pptx").slides) == 3
 
 
-def test_a_dict_design_works_too_and_built_ins_stay(design):
-    deck = Deck(template=design)
+def test_a_design_replaces_the_built_ins(design):
+    deck = Deck(template=design)  # a dict works as well as a file
+    with pytest.raises(ValueError, match="Unknown slide template 'title'; this deck has 1 'Two Images'"):
+        deck.add_slide("title", title="Gone")
+
+
+def test_built_ins_can_stay_beside_a_design(design):
+    deck = Deck(template=design, builtin_templates=True)
+    # "Two Images" replaces the built-in "two_images" under its number; the rest are added
+    assert deck.slide_templates == {1: "title", 2: "image", 3: "Two Images", 4: "image_text", 5: "text",
+                                    6: "table", 7: "Chart and Table"}
     assert deck.add_slide("title", title="Still the built-in").slide_template == "title"
+    assert deck.add_slide(3, left_image=_png(), right_image=_png()).slide_template == "Two Images"
+
+
+def test_a_plain_deck_can_go_without_built_ins():
+    deck = Deck(builtin_templates=False, slide_templates=[SlideTemplate("Mine", [ImageSlot("photo")])])
+    assert deck.slide_templates == {1: "Mine"}
+
+
+def test_a_design_with_nothing_to_fill_in_keeps_the_built_ins(design):
+    design["layouts"] = design["layouts"][2:]  # only "Tag only"
+    with pytest.warns(UserWarning, match="nothing to fill in"):
+        deck = Deck(template=design, title_layout=0, content_layout=0)  # -- it has no title layout to pick
+    assert deck.slide_templates[1] == "title"
 
 
 def test_add_image_pairs_uses_the_replacement_or_the_built_in(design):
@@ -180,7 +201,7 @@ def test_a_placeholder_named_like_add_slides_parameter(design):
 
 
 def test_help_finds_a_replaced_built_in(design, capsys):
-    deck = Deck(template=design)
+    deck = Deck(template=design, builtin_templates=True)
     for key in (3, "two_images", "Two Images"):
         deck.help(key)
         assert "Slide template 3 or 'Two Images'" in capsys.readouterr().out

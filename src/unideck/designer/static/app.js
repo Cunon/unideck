@@ -573,7 +573,6 @@ function renderText(el, ppi, text, container) {
     fontVariant: el['font.caps'] === 'small' ? 'small-caps' : 'normal',
     letterSpacing: blank(el['font.spacing']) ? 'normal' : Number(el['font.spacing']) * ptPx + 'px',
     textAlign: { l: 'left', ctr: 'center', r: 'right', just: 'justify' }[eff(el, 'para.align')] || 'left',
-    lineHeight: String(1.2 * Number(eff(el, 'para.lineSpacing') || 1)),
     whiteSpace: eff(el, 'frame.wrap') === false ? 'pre' : 'pre-wrap',
   });
   const vert = el['frame.vert'];
@@ -584,36 +583,76 @@ function renderText(el, ppi, text, container) {
     box.style.justifyContent = 'flex-start';
   }
   const btype = eff(el, 'bullet.type');
+  const bulletChar = eff(el, 'bullet.char') || '•';
   const indentPx = Number(eff(el, 'bullet.indent') || 0) * ppi;
   const before = blank(el['para.spaceBefore']) ? 0 : Number(el['para.spaceBefore']) * ptPx;
   const after = blank(el['para.spaceAfter']) ? 0 : Number(el['para.spaceAfter']) * ptPx;
+  const lineSpacing = Number(eff(el, 'para.lineSpacing') || 1);
   const lines = String(text || '').split('\n');
   const LEVEL_SCALE = [1, 0.875, 0.75, 0.625, 0.625];
-  lines.forEach((raw, i) => {
-    const line = raw.replace(/^\t+/, '');
-    const level = Math.min(raw.length - line.length, 4);
-    const p = h('p');
-    p.style.marginTop = before + 'px';
-    p.style.marginBottom = after + 'px';
-    if (level) p.style.fontSize = size * LEVEL_SCALE[level] + 'px';
-    const hasBullet = (btype === 'char' || btype === 'number') && line.length > 0;
-    const marL = indentPx + level * Math.max(indentPx, 0.375 * ppi);
-    if (marL > 0 || hasBullet) {
-      p.style.paddingLeft = marL + 'px';
-      p.style.textIndent = -indentPx + 'px';
-    }
-    if (hasBullet) {
-      const label = btype === 'char' ? eff(el, 'bullet.char') || '•' : numberLabel(el['bullet.number'], i + 1);
-      const b = h('span', { class: 'bul' }, label);
-      b.style.width = Math.max(indentPx, size * 0.9) + 'px';
-      b.style.textDecoration = 'none';
-      if (!blank(el['bullet.color'])) b.style.color = el['bullet.color'];
-      p.append(b);
-    }
-    p.append(document.createTextNode(line || '​'));
-    box.append(p);
-  });
+  // -- lay the paragraphs out with fonts at `scale` and line spacing cut by `cut`, as
+  // -- PowerPoint's normAutofit fontScale / lnSpcReduction do --
+  const layOut = (scale, cut) => {
+    box.replaceChildren();
+    box.style.fontSize = size * scale + 'px';
+    box.style.lineHeight = String(1.2 * Math.max(lineSpacing - cut, 0.1));
+    lines.forEach((raw, i) => {
+      const line = raw.replace(/^\t+/, '');
+      const level = Math.min(raw.length - line.length, 4);
+      const p = h('p');
+      p.style.marginTop = before * scale + 'px';
+      p.style.marginBottom = after * scale + 'px';
+      if (level) p.style.fontSize = size * scale * LEVEL_SCALE[level] + 'px';
+      const hasBullet = (btype === 'char' || btype === 'number') && line.length > 0;
+      const marL = indentPx + level * Math.max(indentPx, 0.375 * ppi);
+      if (marL > 0 || hasBullet) {
+        p.style.paddingLeft = marL + 'px';
+        p.style.textIndent = -indentPx + 'px';
+      }
+      if (hasBullet) {
+        const label = btype === 'char' ? bulletChar : numberLabel(el['bullet.number'], i + 1);
+        const b = h('span', { class: 'bul' }, label);
+        b.style.width = Math.max(indentPx, size * scale * 0.9) + 'px';
+        b.style.textDecoration = 'none';
+        if (!blank(el['bullet.color'])) b.style.color = el['bullet.color'];
+        p.append(b);
+      }
+      p.append(document.createTextNode(line || '​'));
+      box.append(p);
+    });
+  };
+  layOut(1, 0);
+  if (eff(el, 'frame.autofit') === 'shrink') {
+    // -- measuring needs the box on the page; the caller attaches it before the next frame --
+    requestAnimationFrame(() => shrinkToFit(box, layOut, vert === 'vert' || vert === 'vert270'));
+  }
   container.append(box);
+}
+
+// -- "Shrink text on overflow" steps, largest first, as unideck's Deck(overflow="shrink") and the
+// -- exported file use: font scale 97.5% down to 50%, line spacing cut 10% below 90%, 20% below 80% --
+const SHRINK_STEPS = Array.from({ length: 20 }, (_, i) => {
+  const s = 0.975 - i * 0.025;
+  return [s, s > 0.9 ? 0 : s > 0.8 ? 0.1 : 0.2];
+});
+const FITS = 0.01; // -- text this much (a fraction of its box) too tall still counts as fitting
+
+function shrinkToFit(box, layOut, vertical) {
+  if (!box.isConnected) return;
+  const justify = box.style.justifyContent;
+  box.style.justifyContent = 'flex-start'; // -- so overflow all shows up past the end
+  const over = () => (vertical ? box.scrollWidth > box.clientWidth * (1 + FITS)
+    : box.scrollHeight > box.clientHeight * (1 + FITS));
+  if (over()) {
+    let lo = 0, hi = SHRINK_STEPS.length; // -- the largest step that fits
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      layOut(...SHRINK_STEPS[mid]);
+      if (over()) lo = mid + 1; else hi = mid;
+    }
+    layOut(...SHRINK_STEPS[Math.min(lo, SHRINK_STEPS.length - 1)]);
+  }
+  box.style.justifyContent = justify;
 }
 
 function renderElement(el, ppi, interactive) {

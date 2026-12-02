@@ -34,6 +34,7 @@ from pptx import Presentation
 from pptx.dml.color import RGBColor
 from pptx.enum.dml import MSO_LINE
 from pptx.enum.shapes import PP_PLACEHOLDER
+from pptx.enum.text import PP_ALIGN
 from pptx.opc.constants import CONTENT_TYPE as CT
 from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 from pptx.oxml import parse_xml
@@ -548,7 +549,51 @@ def add_text_shape(layout, spTree, el, shape_id: int) -> None:
     txBody = sp.txBody
     apply_body_pr(txBody, el)
     set_paragraphs(txBody, _text_lines(el.get("text.content")), el, run_props=True)
+    fit_shrunk_text(layout, sp)
     return sp
+
+
+def fit_shrunk_text(layout, sp) -> None:
+    """Store how far a "shrink text on overflow" shape's text must shrink to fit.
+
+    PowerPoint only works out the shrink (``normAutofit/@fontScale``) when the text is edited,
+    so fixed text written with a bare ``<a:normAutofit/>`` overflows until someone types in it.
+    The text is measured as unideck's renderer lays it out, with the steps ``Deck(overflow=
+    "shrink")`` uses; with no fonts to measure with, the shape is left for PowerPoint to fit.
+    """
+    tx_body = sp.find(qn("p:txBody"))
+    body_pr = tx_body.find(qn("a:bodyPr")) if tx_body is not None else None
+    autofit = body_pr.find(qn("a:normAutofit")) if body_pr is not None else None
+    if autofit is None:
+        return
+    for attr in ("fontScale", "lnSpcReduction"):
+        autofit.attrib.pop(attr, None)
+    if not "".join(t.text or "" for t in tx_body.iter(qn("a:t"))).strip():
+        return
+    from types import SimpleNamespace
+
+    from ..deck import _FITS, _SHRINK_STEPS
+    from ..draw import TextMeasure
+    from ..render import RenderError
+
+    prs = layout.part.package.presentation_part.presentation
+    try:
+        measure = TextMeasure(prs, SimpleNamespace(slide_layout=layout))  # -- only its layout is used
+        if measure.overflow(sp, 1.0, 0.0) <= _FITS:
+            return
+        lo, hi = 0, len(_SHRINK_STEPS)  # -- the largest step that fits
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if measure.overflow(sp, *_SHRINK_STEPS[mid]) <= _FITS:
+                hi = mid
+            else:
+                lo = mid + 1
+    except RenderError:  # -- no fonts to measure with
+        return
+    scale, cut = _SHRINK_STEPS[min(lo, len(_SHRINK_STEPS) - 1)]
+    autofit.set("fontScale", str(round(scale * 100000)))
+    if cut:
+        autofit.set("lnSpcReduction", str(round(cut * 100000)))
 
 
 def add_line(layout, spTree, el, shape_id: int) -> None:
@@ -815,6 +860,7 @@ PARA_KEYS = {"para.align", "para.lineSpacing", "para.spaceBefore", "para.spaceAf
              "bullet.char", "bullet.number", "bullet.color", "bullet.indent"}
 FRAME_KEYS = {"frame.anchor", "frame.wrap", "frame.autofit", "frame.vert", "frame.marginL", "frame.marginR",
               "frame.marginT", "frame.marginB"}
+FIT_KEYS = {"text.content", "w", "h", "shape.type"}  # -- besides font, paragraph and frame
 FILL_KEYS = {"fill.type", "fill.color", "fill.transparency"}
 LINE_KEYS = {"line.type", "line.color", "line.width", "line.dash"}
 ARROW_KEYS = {"line.headEnd", "line.tailEnd"}
@@ -1024,6 +1070,8 @@ def apply_changes(layout, xml, el: dict[str, Any], keys: set[str]) -> None:
         set_paragraphs(tx_body, _text_lines(el.get("text.content")), el, run_props=True)
     else:
         update_runs(tx_body, el, keys)
+    if keys & (FIT_KEYS | FONT_KEYS | PARA_KEYS | FRAME_KEYS):
+        fit_shrunk_text(layout, xml)
 
 
 def _same(key: str, a: Any, b: Any) -> bool:
@@ -1390,34 +1438,83 @@ def set_slide_size(prs, width_in: float, height_in: float, skip_parts=()) -> Non
     prs.slide_width, prs.slide_height = new_w, new_h
 
 
+# -- used when a placeholder has no prompt text of its own --
 SAMPLE_TEXT = {
     "title": None,  # -- layout name
     "ctrTitle": None,
     "subTitle": "Sample subtitle",
-    "body": "First point\nSecond point\nThird point",
-    "obj": "First point\nSecond point\nThird point",
+    "body": "First point\nSecond point\nThird point\n\tSecond-level point",
+    "obj": "First point\nSecond point\nThird point\n\tSecond-level point",
 }
+
+# -- the label naming the layout on each sample slide; SlideTemplate.from_slide leaves out a shape
+# -- with this name, so it never becomes part of a template copied from a sample slide --
+SAMPLE_LABEL_NAME = "unideck sample label"
+SAMPLE_LABEL_FILL, SAMPLE_LABEL_LINE, SAMPLE_LABEL_TEXT = "FFE14D", "1F2937", "1F2937"
+
+
+def _prompt_lines(layout_ph) -> list[str]:
+    """The layout placeholder's prompt text, a tab before each line per outline level."""
+    lines = []
+    for p in layout_ph._element.txBody.findall(qn("a:p")) if layout_ph._element.txBody is not None else []:
+        ppr = p.find(qn("a:pPr"))
+        level = int(ppr.get("lvl", "0")) if ppr is not None else 0
+        lines.append("\t" * level + "".join(t.text or "" for t in p.iter(qn("a:t"))))
+    return lines if any(line.strip() for line in lines) else []
 
 
 def add_sample_slide(prs, layout) -> None:
     slide = prs.slides.add_slide(layout)
+    layout_phs = {p.placeholder_format.idx: p for p in layout.placeholders}
     # -- name each placeholder as in the designer, so tools that read the sample slides by shape name
     # -- (e.g. unideck's SlideTemplate.from_slide(names=...)) see the names the user chose
-    layout_names = {p.placeholder_format.idx: p.name for p in layout.placeholders}
     for ph in slide.placeholders:
-        name = layout_names.get(ph.placeholder_format.idx)
-        if name:
-            ph._element.nvSpPr.cNvPr.name = name
+        layout_ph = layout_phs.get(ph.placeholder_format.idx)
+        if layout_ph is not None and layout_ph.name:
+            ph._element.nvSpPr.cNvPr.name = layout_ph.name
     for ph in slide.placeholders:
         key = ph._element.ph_type
         key = next((k for k, v in PH_TYPES.items() if v == key), None)
-        if key in SAMPLE_TEXT and ph.has_text_frame:
-            text = SAMPLE_TEXT[key] or layout.name
-            ph.text_frame.text = text
-            if key in ("body", "obj"):
-                sub = ph.text_frame.add_paragraph()
-                sub.text = "Second-level point"
-                sub.level = 1
+        if key not in SAMPLE_TEXT or not ph.has_text_frame:
+            continue
+        layout_ph = layout_phs.get(ph.placeholder_format.idx)
+        lines = _prompt_lines(layout_ph) if layout_ph is not None else []
+        if not lines:
+            lines = _text_lines(SAMPLE_TEXT[key] or layout.name)
+        tf = ph.text_frame
+        for i, raw in enumerate(lines):
+            line = raw.lstrip("\t")
+            para = tf.paragraphs[0] if i == 0 else tf.add_paragraph()
+            para.text = line
+            para.level = min(len(raw) - len(line), 8)
+    add_sample_label(prs, slide, layout.name)
+
+
+def add_sample_label(prs, slide, layout_name: str) -> None:
+    """A bright note in the top right corner naming the layout, plainly not part of the design."""
+    text = f"Template: {layout_name}"
+    size = Pt(12)
+    margin, pad_x, pad_y = Emu(91440), Emu(91440), Emu(45720)  # 0.1 in, 0.1 in, 0.05 in
+    width = min(int(len(text) * size * 0.6) + 2 * pad_x, prs.slide_width - 2 * margin)
+    height = int(size * 1.3) + 2 * pad_y
+    box = slide.shapes.add_textbox(prs.slide_width - width - margin, margin, width, height)
+    box.name = SAMPLE_LABEL_NAME
+    box.fill.solid()
+    box.fill.fore_color.rgb = RGBColor.from_string(SAMPLE_LABEL_FILL)
+    box.line.color.rgb = RGBColor.from_string(SAMPLE_LABEL_LINE)
+    box.line.width = Pt(1)
+    tf = box.text_frame
+    tf.word_wrap = False
+    tf.margin_left = tf.margin_right = pad_x
+    tf.margin_top = tf.margin_bottom = pad_y
+    para = tf.paragraphs[0]
+    para.alignment = PP_ALIGN.CENTER
+    run = para.add_run()
+    run.text = text
+    run.font.size = size
+    run.font.bold = True
+    run.font.name = "Arial"
+    run.font.color.rgb = RGBColor.from_string(SAMPLE_LABEL_TEXT)
 
 
 def resolve_assets(spec: dict[str, Any]) -> dict[str, Any]:
