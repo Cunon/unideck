@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Template Designer · unideck</title>
+<link rel="stylesheet" href="static/app.css">
+</head>
+<body>
+<header id="topbar">
+  <div class="brand"><span class="logo">▦</span> Template Designer</div>
+  <input id="docName" class="doc-name" spellcheck="false" title="Template name (used for the file name)">
+  <span id="fileState" class="file-state"></span>
+  <div class="tb-group">
+    <button data-cmd="new" title="Start a new template">New</button>
+    <button data-cmd="open" title="Open a saved design (.json), or a PowerPoint file (.pptx/.potx) to build a template from its layouts (Ctrl+O). You can also drop a file on the window.">Open…</button>
+    <button data-cmd="save" title="Save the design so you can edit it later (Ctrl+S)">Save</button>
+    <button data-cmd="saveAs" title="Save the design under a new name (Ctrl+Shift+S)">Save as…</button>
+  </div>
+  <div class="tb-group">
+    <button data-cmd="undo" title="Undo (Ctrl+Z)" class="icon">↶</button>
+    <button data-cmd="redo" title="Redo (Ctrl+Shift+Z)" class="icon">↷</button>
+  </div>
+  <div class="tb-group">
+    <button data-cmd="zoomOut" class="icon" title="Zoom out">−</button>
+    <span id="zoomLabel" class="zoom-label">100%</span>
+    <button data-cmd="zoomIn" class="icon" title="Zoom in">+</button>
+    <button data-cmd="zoomFit" title="Fit slide to window">Fit</button>
+  </div>
+  <div class="tb-group">
+    <label class="chk"><input type="checkbox" id="gridShow"> Grid</label>
+    <label class="chk"><input type="checkbox" id="gridSnap"> Snap</label>
+    <select id="gridSize" title="Grid spacing">
+      <option value="0.0625">1/16 in</option>
+      <option value="0.125">1/8 in</option>
+      <option value="0.25">1/4 in</option>
+      <option value="0.5">1/2 in</option>
+    </select>
+  </div>
+  <div class="spacer"></div>
+  <span id="buildStatus" class="build-status"></span>
+  <button data-cmd="build" class="primary" id="exportBtn" title="Build the template file (Ctrl+E)">Export .pptx</button>
+  <button data-cmd="shortcuts" class="icon" title="Keyboard shortcuts (?)">?</button>
+</header>
+
+<main id="app">
+  <aside id="left" class="sidebar">
+    <section class="side-section">
+      <div class="section-head">
+        <h3>Layouts</h3>
+        <div class="menu-wrap">
+          <button class="icon small" id="addLayoutBtn" title="Add a layout">＋</button>
+          <div class="menu" id="layoutPresetMenu" hidden></div>
+        </div>
+      </div>
+      <ol id="layoutList" class="layout-list"></ol>
+    </section>
+    <section class="side-section">
+      <div class="section-head"><h3>Insert</h3></div>
+      <div id="insertPalette"></div>
+    </section>
+    <section class="side-section grow">
+      <div class="section-head"><h3>Elements</h3><span class="muted small">front ↑</span></div>
+      <ul id="layerList" class="layer-list"></ul>
+    </section>
+  </aside>
+
+  <section id="center">
+    <div id="arrangeBar">
+      <button data-cmd="alignLeft" title="Align left">⇤</button>
+      <button data-cmd="alignCenter" title="Align centers horizontally">↔</button>
+      <button data-cmd="alignRight" title="Align right">⇥</button>
+      <button data-cmd="alignTop" title="Align top">⤒</button>
+      <button data-cmd="alignMiddle" title="Align middles vertically">↕</button>
+      <button data-cmd="alignBottom" title="Align bottom">⤓</button>
+      <span class="sep"></span>
+      <button data-cmd="distH" title="Distribute horizontally (3+ selected)">⋯</button>
+      <button data-cmd="distV" title="Distribute vertically (3+ selected)">⋮</button>
+      <span class="sep"></span>
+      <button data-cmd="toFront" title="Bring to front">⇈</button>
+      <button data-cmd="forward" title="Bring forward">↑</button>
+      <button data-cmd="backward" title="Send backward">↓</button>
+      <button data-cmd="toBack" title="Send to back">⇊</button>
+      <span class="sep"></span>
+      <button data-cmd="duplicate" title="Duplicate (Ctrl+D)">⧉</button>
+      <button data-cmd="delete" title="Delete (Del)">🗑</button>
+      <span class="align-hint muted small" id="alignHint"></span>
+    </div>
+    <div id="stageWrap">
+      <div id="slide" tabindex="-1"></div>
+    </div>
+    <div id="statusbar"><span id="statusLeft"></span><span id="statusRight"></span></div>
+  </section>
+
+  <aside id="right" class="sidebar">
+    <nav class="tabs" id="tabs">
+      <button data-tab="format" class="active">Format</button>
+      <button data-tab="layout">Layout</button>
+      <button data-tab="defaults">Defaults</button>
+      <button data-tab="template">Template</button>
+    </nav>
+    <div id="panel"></div>
+  </aside>
+</main>
+
+<input type="file" id="fileOpen" accept=".json,application/json,.pptx,.potx" hidden>
+<input type="file" id="filePicture" accept="image/*" hidden>
+<input type="file" id="fileImageField" accept="image/*" hidden>
+<input type="file" id="fileBase" accept=".pptx,.potx" hidden>
+<input type="file" id="fileBackgrounds" accept=".pptx,.potx" hidden>
+<div id="toast" role="status" aria-live="polite"></div>
+
+<script src="static/shapes.js"></script>
+<script src="static/app.js"></script>
+</body>
+</html>

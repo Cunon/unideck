@@ -71,7 +71,8 @@ class Theme:
 
     ``styles`` gives :class:`TextStyle` looks names to use them by. The
     built-in names are "title" (slide titles), "title_slide" (the title
-    slide's title), "subtitle", "body" (text boxes), "caption", "code"
+    slide's title), "subtitle", "body" (text boxes), "caption", "takeaway"
+    (the takeaway box under a slide's content, centered body text), "code"
     (Markdown code in backticks, set in Consolas), "table" (table cells, in
     ``table_size``) and "table_header" (a table's header row, white and
     bold); they take their font, size, color and weight from the fields
@@ -91,6 +92,7 @@ class Theme:
     text_color: str = "374151"
     muted_color: str = "6B7280"
     accent_color: str = "2563EB"
+    takeaway_fill: str = "EFF6FF"  # the takeaway box's fill; its border is accent_color
     background_color: Optional[str] = None  # None keeps the default white
     title_font: Optional[str] = None  # None uses font
     title_bold: bool = True
@@ -143,6 +145,7 @@ class Theme:
             "subtitle": TextStyle(size=self.subtitle_size, color=self.muted_color, align="center"),
             "body": TextStyle(size=self.body_size, color=self.text_color),
             "caption": TextStyle(size=self.caption_size, color=self.muted_color, align="center"),
+            "takeaway": TextStyle(size=self.body_size, color=self.text_color, align="center"),
             "code": TextStyle(font="Consolas"),
             "table": TextStyle(size=self.table_size, color=self.text_color),
             "table_header": TextStyle(size=self.table_size, color="FFFFFF", bold=True),

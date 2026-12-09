@@ -504,7 +504,7 @@ def _read_transparency(shape) -> Optional[float]:
 def _write_transparency(view, shape, value) -> None:
     blip = _blip(shape)
     if blip is None:
-        raise _NothingToChange(f"Image {view._key} is an empty picture placeholder, with no picture to make "
+        raise _NothingToChange(f"Image {view.name!r} is an empty picture placeholder, with no picture to make "
                                "see-through")
     for amount in blip.findall(qn("a:alphaModFix")):
         blip.remove(amount)
@@ -576,7 +576,7 @@ class _Crop:
                              f"than 1, or None, not {value!r}")
         crop = view._crop()
         if crop is None:
-            raise ValueError(f"Image {view._key} is an empty picture placeholder, with no picture to crop")
+            raise ValueError(f"Image {view.name!r} is an empty picture placeholder, with no picture to crop")
         crop = list(crop)
         crop[self.index] = float(value)
         opposite = crop[(self.index + 2) % 4]
@@ -669,20 +669,23 @@ class _ShapeView:
     _implied: dict = {}  # attributes repr leaves out while another one, which sets them all, is set
 
 
-def found_shapes(slide):
+def found_shapes(slide, exclude=()):
     """A slide's text boxes and images as views, by option name and in
     reading order, for a slide unideck didn't make (see
-    :func:`slide_copy.options`)."""
+    :func:`slide_copy.options`), less the shapes whose ids are in
+    ``exclude`` (those added with :meth:`Slide.add_text_box`), which don't
+    change the others' names."""
     from .slide_copy import options
 
-    found = options(slide.pptx)
+    found = options(slide.pptx, exclude)
     text = {name: TextBoxShape(slide, name, shape) for name, role, shape in found if role == "text"}
-    images = [ImageShape(slide, i, shape) for i, shape in enumerate(s for _, role, s in found if role == "image")]
+    pictures = [(name, shape) for name, role, shape in found if role == "image"]
+    images = {name: ImageShape(slide, i, shape, name=name) for i, (name, shape) in enumerate(pictures)}
     return text, images
 
 
 class TextBoxShape(_ShapeView):
-    """A text box on a slide (its title, text, a caption, ...), whose
+    """A text box on a slide (its title, text, takeaway, ...), whose
     attributes read and change its formatting, position and size.
 
     Get one from :attr:`Slide.text_boxes`, by the slide template's option
@@ -731,8 +734,7 @@ class TextBoxShape(_ShapeView):
     width, height : float or None
         The box's size, in inches.
     name : str
-        The text option, e.g. "title" or "text"; "captions[0]" and
-        "captions[1]" for the captions of a "two_images" slide. Read only.
+        The text option, e.g. "title", "text" or "takeaway". Read only.
     text : str or None
         The text, as plain text, or None while there's none. Read only;
         change it with :meth:`Slide.set_text`.
@@ -797,7 +799,7 @@ class TextBoxShape(_ShapeView):
     ``tb.fill_color = None``
     ``tb.margin, tb.line_spacing, tb.space_after = 0.2, 1.15, 6``
     ``tb.top, tb.height = 1.5, 4   # inches``
-    ``slide.text_boxes["captions", 1].italic = True``
+    ``slide.text_boxes["takeaway"].fill_color = "FEF3C7"``
     """
 
     font = _run_format(_read_font, _write_font, _check_style("font"), refit=True, doc="""
@@ -886,10 +888,8 @@ class TextBoxShape(_ShapeView):
 
     @property
     def name(self) -> str:
-        """The text option, e.g. "title", or "captions[0]" for the first
-        caption of a "two_images" slide."""
-        key = self._key
-        return f"{key[0]}[{key[1]}]" if isinstance(key, tuple) else key
+        """The text option, e.g. "title" or "takeaway"."""
+        return self._key
 
     def _made_shape(self):
         spot = self._slide._spots.get(self._key)
@@ -913,9 +913,9 @@ class ImageShape(_ShapeView):
     """An image slot on a slide, whose attributes read and change where it
     is, how its picture is fitted and cropped, its border and its alt text.
 
-    Get one from :attr:`Slide.images`, by slot number:
-    ``slide.images[0]``. Reading an attribute reads the picture on the
-    slide; setting one changes it there at once.
+    Get one from :attr:`Slide.images`, by the slide template's image
+    option name: ``slide.images["image"]``. Reading an attribute reads
+    the picture on the slide; setting one changes it there at once.
 
     Attributes
     ----------
@@ -945,10 +945,11 @@ class ImageShape(_ShapeView):
     border_linestyle : str or None
         The border's dash style: "solid", "dot", "square_dot", "dash",
         "dash_dot", "long_dash", "long_dash_dot" or "long_dash_dot_dot".
+    name : str
+        The slot's image option name, e.g. "image" or "left_image". Read only.
     slot : int
-        The slot's number, as for :meth:`Slide.set_image`. Read only.
-    name : int
-        The same as ``slot``. Read only.
+        The slot's number: the template's image options in order, from 0.
+        Read only.
     shape : python-pptx picture or None
         The picture in the slot, or None while the slot is empty. Read only.
     formatting : dict
@@ -989,8 +990,9 @@ class ImageShape(_ShapeView):
 
     On a slide unideck didn't make, one kept by
     :meth:`Deck.from_presentation`, the images are its pictures and picture
-    placeholders, top to bottom, then left to right, and ``slot`` is a
-    picture's place in that order. Such slides have no slots for
+    placeholders, named as :meth:`SlideTemplate.from_slide` would name
+    them ("image", "image_2", ...) top to bottom, then left to right, and
+    ``slot`` is a picture's place in that order. Such slides have no slots for
     :meth:`Slide.set_image`, so ``fit`` reads None and can't be set. The
     position and size are the picture's own, and changing ``width`` or
     ``height`` stretches it; set both to keep its shape. Cropping moves
@@ -999,7 +1001,7 @@ class ImageShape(_ShapeView):
 
     Examples
     --------
-    ``img = slide.images[0]``
+    ``img = slide.images["image"]``
     ``img.border_width = 1.5``
     ``img.border_linestyle = "dash"``
     ``img.border_color = None   # no border``
@@ -1059,8 +1061,12 @@ class ImageShape(_ShapeView):
         means 0. On a slide unideck didn't make, the picture's bottom edge
         moves up by what's cut.""")
 
+    def __init__(self, slide, slot: int, shape=None, *, name: Optional[str] = None) -> None:
+        super().__init__(slide, slot, shape)
+        self._name = name
+
     def _box(self):
-        """What ``left``, ``top``, ``width`` and ``height`` describe: the slot's
+        """What ``left, ``top``, ``width`` and ``height`` describe: the slot's
         box, or a picture on a slide unideck didn't make."""
         return self._fixed if self._fixed is not None else self._slide._boxes[self._key]
 
@@ -1116,7 +1122,7 @@ class ImageShape(_ShapeView):
             raise TypeError(f"ImageShape alt_text must be a string or None, not {type(value).__name__}")
         shape = self.shape
         if shape is None:
-            raise ValueError(f"Image slot {self._key} is empty, so it has no picture to describe; "
+            raise ValueError(f"Image {self.name!r} is empty, so it has no picture to describe; "
                              "pass alt_text= to slide.set_image")
         set_alt_text(shape, value)
 
@@ -1129,14 +1135,16 @@ class ImageShape(_ShapeView):
 
     @property
     def slot(self) -> int:
-        """The slot's number, as for :meth:`Slide.set_image`; on a slide
-        unideck didn't make, the picture's place in reading order."""
+        """The slot's number, the template's image options counted in order
+        from 0; on a slide unideck didn't make, the picture's place in
+        reading order."""
         return self._key
 
     @property
-    def name(self) -> int:
-        """The slot's number (as :attr:`slot`)."""
-        return self._key
+    def name(self) -> str:
+        """The slot's image option name, e.g. "image" or "left_image"; on a slide
+        unideck didn't make, "image", "image_2", ... in reading order."""
+        return self._name if self._name is not None else self._key
 
     def _made_shape(self):
         return self._slide._pictures[self._key]

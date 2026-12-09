@@ -285,7 +285,7 @@ line(sl, 3.7, 5.65, 5.0, 5.65, con, 1.75)
 label(sl, 3.75, 5.3, 1.2, 0.3, "`**options`", size=10, color=con, align="center")
 fm, fmp = FAM["format"][:2]
 for y0, name, how in [(2.1, "TextBoxShape", 'slide.text_boxes["text"]'),
-                      (3.15, "ImageShape", "slide.images[0]"),
+                      (3.15, "ImageShape", 'slide.images["image"]'),
                       (4.2, "TableShape", 'slide.tables["stats"]')]:
     box(sl, 9.45, y0, 3.38, 0.88, f"**{name}**\n`{how}`", fill=fmp, line=fm, size=12)
     line(sl, 8.3, 5.4, 9.45, y0 + 0.44, fm, 1.5)
@@ -308,7 +308,7 @@ steps = [
     ("4  Fill", "core", "Deck → Slide",
      's = deck.add_slide(\n  "split",\n  title="EGT",\n  chart=fig,\n  text="- Peak 713",\n  stats=df,\n  notes="say…")'),
     ("5  Refine", "format", "shape views",
-     'tb = s.text_boxes[\n  "text"]\ntb.fill_color =\n  "F1F5F9"\ns.images[0].fit =\n  "cover"\nt = s.tables[\n  "stats"]\nt.cell(1, 1).bold =\n  True'),
+     'tb = s.text_boxes[\n  "text"]\ntb.fill_color =\n  "F1F5F9"\ns.images[\n  "chart"].fit =\n  "cover"\nt = s.tables[\n  "stats"]\nt.cell(1, 1).bold =\n  True'),
     ("6  Ship", "core", "Deck · Slide",
      "s   # preview\ndeck.show()\ndeck.save()\n\ndeck.help(\"split\")\nslide.help()"),
 ]
@@ -379,7 +379,7 @@ shape(sl, mx, my, mw, mh, WHITE, RULE, 1.5, kind=MSO_SHAPE.RECTANGLE)
 regions = {"title": (4.6, 2.1, 4.13, 0.38), "image": (4.6, 2.62, 2.3, 1.08), "text": (7.0, 2.62, 1.73, 1.08),
            "table": (4.6, 3.82, 4.13, 0.55)}
 box(sl, *regions["title"], '`text_boxes["title"]`', fill=fmp, line=fm, size=10, radius=0.1, dash=True)
-box(sl, *regions["image"], "`images[0]`\nslot 0", fill="F5F3FF", line=fm, size=10, radius=0.05, dash=True)
+box(sl, *regions["image"], '`images["image"]`\nslot 0', fill="F5F3FF", line=fm, size=10, radius=0.05, dash=True)
 box(sl, *regions["text"], '`text_boxes[\n"text"]`', fill=fmp, line=fm, size=10, radius=0.05, dash=True)
 box(sl, *regions["table"], '`tables["stats"]`', fill="F5F3FF", line=fm, size=10, radius=0.05, dash=True)
 label(sl, 1.4, 1.55, 2.5, 0.35, "**Read: what's on it**", size=13, color=fm)
@@ -394,8 +394,8 @@ for i, text in enumerate(["`slide_template` → its template's name", "`slots` �
                           "`pptx` → the python-pptx slide (and any of its attributes)"]):
     box(sl, 0.5, 4.75 + i * 0.6, 3.45, 0.5, text, fill=WHITE, line=RULE, size=10.5, align="left", radius=0.2)
 label(sl, 9.4, 1.55, 3.4, 0.35, "**Change it: methods**", size=13, color=cb)
-methods = ["`set_text(title=, text=, notes=, …)`", "`set_image(image, slot=0, alt_text=)`",
-           "`clear_image(slot=0)`", "`set_table(stats=new_df)`", "`show()` · `render()` → picture",
+methods = ["`set_text(title=, text=, notes=, …)`", "`set_image(image=, left_image=, …, alt_text=)`",
+           '`clear_image("image")`', "`set_table(stats=new_df)`", "`show()` · `render()` → picture",
            "`help()` → options and values"]
 for i, text in enumerate(methods):
     box(sl, 9.43, 2.04 + i * 0.6, 3.4, 0.5, text, fill=cbp, line=cb, size=10.5, align="left", radius=0.2)
@@ -602,8 +602,8 @@ rows = [
     [code("slot, name, shape, formatting"), "read only"],
 ]
 s = deck.add_slide("shape_page", title="ImageShape: format a picture slot", table=Table(rows, header=True),
-                   note="Get it with slide.images[0]. Fit, crop, transparency and border belong to the slot: "
-                        "slide.set_image(new, 0, alt_text=…) keeps them; slide.clear_image(0) empties it.")
+                   note="Get it with slide.images['image']. Fit, crop, transparency and border belong to the slot: "
+                        "slide.set_image(image=new, alt_text=…) keeps them; slide.clear_image('image') empties it.")
 style_table(s.tables["table"], [0.5, 0.5], size=11)
 sl = s.pptx
 pill(sl, "format")
@@ -727,7 +727,7 @@ lay, layp = FAM["layout"][:2]
 fm, fmp = FAM["format"][:2]
 label(sl, 9.2, 1.55, 3.6, 0.35, "**Goes into**", size=13, color=lay)
 dests = [('`TableSlot("stats", …)`\nregion → `stats=data`', layp, lay),
-         ('the built-in "table" slide\n`data=data`', cbp, cb),
+         ('the built-in "table" slide\n`table=data`', cbp, cb),
          ("`slide.set_table(stats=new)`\nkeeps the formatting", cbp, cb)]
 for i, (text, fill, ln) in enumerate(dests):
     y = 1.98 + i * 0.95
@@ -759,13 +759,13 @@ for i, text in enumerate(["→ (PNG bytes, (width, height))", "`Deck(dpi=…)` s
     box(sl, 5.0, 3.62 + i * 0.6, 3.1, 0.52, text, fill=conp, size=10, align="left", radius=0.1)
 label(sl, 9.2, 1.55, 3.6, 0.35, "**Goes into**", size=13, color=lay)
 dests = [('`ImageSlot("chart", …)`\nregion → `chart=fig`', layp, lay),
-         ("`slide.set_image(fig, slot=0)`", cbp, cb),
-         ("`deck.add_image_pairs(figs,\ntitles=, captions=)`", cbp, cb)]
+         ("`slide.set_image(image=fig)`", cbp, cb),
+         ("`deck.add_image_pairs(figs,\ntitles=, takeaways=)`", cbp, cb)]
 for i, (text, fill, ln) in enumerate(dests):
     y = 1.98 + i * 0.95
     box(sl, 9.2, y, 3.63, 0.8, text, fill=fill, line=ln, size=11, radius=0.15)
     line(sl, 8.25, 4.2, 9.2, y + 0.4, con, 1.25)
-box(sl, 9.2, 5.05, 3.63, 0.8, "**ImageShape**\n`slide.images[0]`", fill=fmp, line=fm, size=11, radius=0.15)
+box(sl, 9.2, 5.05, 3.63, 0.8, '**ImageShape**\n`slide.images["image"]`', fill=fmp, line=fm, size=11, radius=0.15)
 line(sl, 11.0, 4.6, 11.0, 5.05, fm, 1.5)
 
 # ================================================================ 13. Text
@@ -853,11 +853,11 @@ box(sl, 0.5, 1.6, W, 0.75, "**Theme**(font=, title_size=, body_size=, …, accen
 line(sl, 0.5 + W / 2, 2.35, 0.5 + W / 2, 2.62, L, 1.75)
 box(sl, 0.5, 2.62, W, 1.72, "", fill=LP, line=L, radius=0.06)
 label(sl, 0.62, 2.66, W - 0.2, 0.32, "**Named styles**, each one a `TextStyle`", size=11)
-built = ["title", "title_slide", "subtitle", "body", "caption", "code", "table", "table_header"]
+built = ["title", "title_slide", "subtitle", "body", "caption", "takeaway", "code", "table", "table_header"]
 for i, n in enumerate(built):
-    x = 0.65 + (i % 4) * 1.66
-    yy = 3.03 + (i // 4) * 0.45
-    box(sl, x, yy, 1.55, 0.36, f"`{n}`", fill=WHITE, line=L, size=10, radius=0.3, margin=0.01)
+    x = 0.65 + (i % 5) * 1.31
+    yy = 3.03 + (i // 5) * 0.45
+    box(sl, x, yy, 1.22, 0.36, f"`{n}`", fill=WHITE, line=L, size=10, radius=0.3, margin=0.01)
 box(sl, 0.65, 3.93, W - 0.3, 0.33, '+ your own:  `styles={"hot": TextStyle(color="DC2626", bold=True)}`', fill=WHITE,
     line=L, size=10, radius=0.3, dash=True, margin=0.01)
 line(sl, 0.5 + W / 2, 4.34, 0.5 + W / 2, 4.6, L, 1.75)
@@ -940,7 +940,7 @@ rows = [["Name", "Family", "Where you get it", "Key controls"],
         [code("TextBox"), "lay out", "a SlideTemplate region", "position, plus style · size · align · anchor"],
         [code("TableSlot"), "lay out", "a SlideTemplate region", "name · left · top · width · height"],
         [code("TextBoxShape"), "format", "slide.text_boxes[name]", "font… · align · anchor · spacing · margin · fill · border · position"],
-        [code("ImageShape"), "format", "slide.images[n]", "fit · crop_* · transparency · border · position · alt_text"],
+        [code("ImageShape"), "format", "slide.images[name]", "fit · crop_* · transparency · border · position · alt_text"],
         [code("TableShape"), "format", "slide.tables[name]", "header_fill · band_color · grid… · font · column_widths · position"],
         [code("Cells"), "format", "t.cell · t.row · t.column · t.header · t.body", "font… · align · anchor · fill_color · margin"],
         [code("Table"), "content", "Table(data, header=, index=, number_format=)", "how data becomes cells"],

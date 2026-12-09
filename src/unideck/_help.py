@@ -114,11 +114,12 @@ def _classes():
 # of every list still shows, under "Other", so nothing new is silently hidden.
 _CATEGORIES = [
     ("From python-pptx", "Deck", ["from_presentation"]),
-    ("Slides","Deck", ["add_slide", "add_slide_template", "slide_templates"]),
+    ("Slides","Deck", ["add_slide", "move_slide", "add_slide_template", "slide_templates"]),
     ("Batches", "Deck", ["add_image_pairs"]),
+    ("Sections", "Deck", ["add_section", "sections", "move_section"]),
     ("Output & preview", "Deck", ["save", "render", "show", "render_template", "show_template", "slides"]),
     ("Slide (returned by add_slide)", "Slide",
-     ["set_image", "clear_image", "set_text", "set_table", "text_boxes", "images", "tables", "slots", "pictures", "slide_template", "help", "render", "show"]),
+     ["set_image", "clear_image", "set_text", "set_table", "add_text_box", "text_boxes", "images", "tables", "slots", "pictures", "slide_template", "help", "render", "show"]),
     ("Info", "Deck", ["help"]),
 ]
 
@@ -148,6 +149,15 @@ def _find_template(key, deck=None):
     for number, (name, build) in enumerate(templates, 1):
         if name == key:
             return number, name, build
+    from .deck import _builder_names
+    from .templates import _template_key
+
+    if callable(key) and key in _builder_names:  # a built-in another template replaced
+        return None, _builder_names[key], key
+    if isinstance(key, str):
+        for number, (name, build) in enumerate(templates, 1):  # "two_images" for "Two Images"
+            if _template_key(name) == _template_key(key):
+                return number, name, build
     return None
 
 
@@ -169,6 +179,8 @@ def _custom_template_doc(template) -> str:
     slot = 0
     for r in template.regions:
         where = f"at ({r.left:.3g}, {r.top:.3g}, {r.width:.3g}, {r.height:.3g})"
+        if r.area == "slide":
+            where += " of the whole slide"
         if isinstance(r, ImageSlot):
             lines += [f"{r.name}:", f"    Image slot {slot} {where}. None leaves it empty for :meth:`Slide.set_image`."]
             slot += 1
@@ -186,7 +198,7 @@ def _custom_template_doc(template) -> str:
 
 def _copied_template_doc(template) -> str:
     """A docstring for a :class:`SlideTemplate` made by ``SlideTemplate.from_slide``."""
-    from .templates import ImageSlot
+    from .templates import ImageSlot, TableSlot
 
     path, index = template._origin
     lines = [
@@ -205,6 +217,9 @@ def _copied_template_doc(template) -> str:
         if isinstance(r, ImageSlot):
             lines += [f"{r.name}:", f"    Image slot {slot} {where}. None leaves it empty for :meth:`Slide.set_image`."]
             slot += 1
+        elif isinstance(r, TableSlot):
+            lines += [f"{r.name}:", f"    Table {where}: a Table, DataFrame, dict of columns or list of rows. "
+                                    f"Left out, :meth:`Slide.set_table` can add it."]
         else:
             lines += [f"{r.name}:", f"    Text {where}, styled as on the original. Left out, :meth:`Slide.set_text` can add it."]
     lines += ["notes:", "    Speaker notes."]
@@ -236,7 +251,7 @@ def _template_help(number, name, build, slide=None) -> None:
     for p in params:
         if _is_image_option(p):
             filled = slide._pictures[slot] is not None
-            value = f"slot {slot}, " + ("filled" if filled else _hc(f"empty: slide.set_image(image, {slot})", "sig"))
+            value = f"slot {slot}, " + ("filled" if filled else _hc(f"empty: slide.set_image({p.name}=...)", "sig"))
             slot += 1
         elif p.name in slide._options:
             value = repr(slide._options[p.name])
@@ -244,6 +259,15 @@ def _template_help(number, name, build, slide=None) -> None:
         else:
             value = f"{p.default!r}  " + _hc("(default)", "sig")
         print(f"  • {_hc(p.name, 'name')} = {value}")
+    _added_help(slide)
+
+
+def _added_help(slide) -> None:
+    """List the text boxes added to ``slide`` with ``add_text_box``, if any."""
+    for name in slide._added:
+        value = repr(slide._options[name]) if name in slide._options else "None"
+        value = value[:100] + "..." if len(value) > 100 else value
+        print(f"  • {_hc(name, 'name')} = {value}  " + _hc("(add_text_box)", "sig"))
 
 
 def _template_classes() -> dict:
@@ -408,6 +432,9 @@ def _topic(key, deck=None) -> None:
     if isinstance(key, Slide):
         if key._template is None:
             print("This slide wasn't made with add_slide, so its template isn't known.")
+            if key._added:
+                print("\n" + _hc("Text boxes added with add_text_box:", "head"))
+                _added_help(key)
             return
         _template_help(*_find_template(key._template, key._deck)[:2], key._template, slide=key)
         return

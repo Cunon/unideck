@@ -19,7 +19,9 @@ from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 from pptx.oxml.ns import qn
 from pptx.parts.image import ImagePart
 
-from .draw import _NS, _placeholder_key, _placeholders, master_text_style, placeholder_bases
+from .draw import _NS, _placeholder_key, _placeholders, autofit_of, master_text_style, placeholder_bases
+
+SAMPLE_LABEL_NAME = "unideck sample label"  # as in designer/builder.py
 
 Box = Tuple[int, int, int, int]  # left, top, width, height in EMU
 
@@ -62,8 +64,9 @@ class SlideCopy:
     selection pane) to the option they become, or to None to keep them as
     they are. After it's made:
 
-    - ``regions`` is ``(option name, is image, box)`` for each picture and
-      text, in reading order, with ``box`` in EMU and on the slide;
+    - ``regions`` is ``(option name, role, box)`` for each picture, text
+      and empty table placeholder, in reading order, with role "image",
+      "text" or "table" and ``box`` in EMU and on the slide;
     - ``title`` says whether the slide has a title;
     - ``skipped`` names the shapes that couldn't be copied.
     """
@@ -146,6 +149,13 @@ class SlideCopy:
         _insert(slide, el, below)
         return slide.shapes._shape_factory(el)
 
+    def autofit(self, name: str) -> Optional[str]:
+        """How text option ``name`` fits its text, if it was a placeholder
+        whose layout or master says ("shrink", "resize" or "none"); None
+        otherwise. A text box's own autofit isn't a template's: PowerPoint
+        and python-pptx give one to every text box they make."""
+        return self._autofit.get(name)
+
     def bulleted(self, name: str) -> bool:
         """Whether option ``name``'s text has bullets of its own."""
         return name in self._bulleted
@@ -209,6 +219,8 @@ class SlideCopy:
     def _take_slide(self, slide, names: Dict[str, Optional[str]]) -> None:
         """Sort the slide's shapes into fixed ones and options."""
         found = [(el, _name(el)) for el in slide._element.find("p:cSld/p:spTree", _NS) if _local(el) in _SHAPES]
+        # The label the template designer puts on its sample slides isn't part of the design.
+        found = [(el, name) for el, name in found if name != SAMPLE_LABEL_NAME or name in names]
         unknown = set(names) - {name for _, name in found}
         if unknown:
             have = ", ".join(repr(name) for _, name in found) or "none"
@@ -246,11 +258,14 @@ class SlideCopy:
 
         self.regions = []
         for (spot, el, role, _, box), name in option_names(taken):
-            if name == "title" and role == "image":
-                raise ValueError("A picture can't be the title")
+            if name == "title" and role != "text":
+                raise ValueError(f"A {'table' if role == 'table' else 'picture'} can't be the title")
             self._items[spot] = (el, name, role == "image")
             if name != "title":
-                self.regions.append((name, role == "image", box))
+                self.regions.append((name, role, box))
+        # How each option that was a placeholder fits its text, as its layout or master said (see autofit).
+        self._autofit = {name: autofit_of(el.find("p:txBody/a:bodyPr", _NS))
+                         for el, name, _ in self._items if name is not None and _placeholder_key(el)}
         for el, name, _ in self._items:  # only a title keeps its placeholder, for the outline view
             if name != "title":
                 _drop_placeholder(el)
@@ -507,11 +522,14 @@ def _hidden(el) -> bool:
 
 
 def _role(el) -> Optional[str]:
-    """What a shape on the slide becomes by default: "image", "text" or
-    None (it stays as it is)."""
+    """What a shape on the slide becomes by default: "image", "text",
+    "table" or None (it stays as it is). Empty picture and chart
+    placeholders take an image, empty table placeholders a table."""
     tag, ph = _local(el), _placeholder_key(el)
-    if tag == "pic" or tag == "sp" and ph and ph[0] == "pic":
+    if tag == "pic" or tag == "sp" and ph and ph[0] in ("pic", "chart"):
         return "image"
+    if tag == "sp" and ph and ph[0] == "tbl":
+        return "table"
     if tag == "sp" and ph and ph[0] not in _FOOTERS:
         return "text"
     body = el.find("p:txBody", _NS)
@@ -543,15 +561,16 @@ def _clipped(el, size) -> Optional[Box]:
     return left, top, right - left, bottom - top
 
 
-def options(slide) -> List[Tuple[str, str, object]]:
+def options(slide, exclude=()) -> List[Tuple[str, str, object]]:
     """``(option name, role, shape)`` for each top-level shape of a
     python-pptx ``slide`` that :meth:`SlideTemplate.from_slide` would make
-    an option, named as it would name them, in reading order. Roles are
-    "image" and "text"."""
+    an option, named as it would name them, in reading order, but for the
+    shapes whose ids are in ``exclude`` and the designer's sample label.
+    Roles are "image" and "text"."""
     taken = []
     for shape in slide.shapes:
         el = shape._element
-        role = None if _hidden(el) else _role(el)
+        role = None if _hidden(el) or shape.shape_id in exclude or shape.name == SAMPLE_LABEL_NAME else _role(el)
         if role is not None:
             box = tuple(getattr(shape, side) or 0 for side in ("left", "top", "width", "height"))
             taken.append((shape, el, role, None, box))
@@ -561,13 +580,14 @@ def options(slide) -> List[Tuple[str, str, object]]:
 def option_names(taken):
     """Name the options ``taken``, tuples ending in (element, role, name
     given or None, box): given names first, then the title and subtitle
-    placeholders, then "image", "image_2", ... and "text", "text_2", ...
-    in reading order. Returns ``(tuple, name)`` pairs in reading order."""
+    placeholders, then "image", "image_2", ..., "text", "text_2", ... and
+    "table", "table_2", ... in reading order. Returns ``(tuple, name)``
+    pairs in reading order."""
     given = [t[-2] for t in taken if t[-2] is not None]
     twice = sorted({n for n in given if given.count(n) > 1})
     if twice:
         raise ValueError(f"Two shapes would both be option {twice[0]!r}")
-    used, counts, named = set(given), {"image": 0, "text": 0}, []
+    used, counts, named = set(given), {"image": 0, "text": 0, "table": 0}, []
     for item in _reading_order(taken):
         el, role, name, _ = item[-4:]
         ph = _placeholder_key(el)

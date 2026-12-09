@@ -14,6 +14,9 @@ dependencies = [
     "Pillow>=9.0",
 ]
 
+[project.scripts]
+unideck-designer = "unideck.designer.cli:main"
+
 [project.optional-dependencies]
 matplotlib = ["matplotlib>=3.5"]
 numpy = ["numpy>=1.21"]

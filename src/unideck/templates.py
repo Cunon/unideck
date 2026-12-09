@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import inspect
+import keyword
 import math
 import os
+import re
 import warnings
 from dataclasses import dataclass
-from typing import Dict, Optional, Sequence, Union
+from typing import Dict, List, Optional, Sequence, Union
 
 from .theme import StyleRef, TextStyle
 
 _ALIGNS = ("left", "center", "right")
 _ANCHORS = ("top", "middle", "bottom")
 _RESERVED = ("deck", "title", "notes", "placeholders")
+_AREAS = ("content", "slide")
 DEFAULT_GAP = 0.3  # inches, as between the built-in templates' regions
 
 
@@ -22,10 +25,18 @@ class ImageSlot:
     """An image region of a :class:`SlideTemplate`.
 
     ``name`` is the keyword the slide takes for the image. ``left``, ``top``,
-    ``width`` and ``height`` are fractions (0 to 1) of the area below the
-    slide title. The image is scaled to fit without distortion and centered.
-    Slots are numbered for :meth:`Slide.set_image` in the order the template
-    lists them.
+    ``width`` and ``height`` are fractions (0 to 1) of ``area``:
+
+    - "content" (the default): the area below the slide title (with a
+      PowerPoint template, its content placeholder). Neighboring regions
+      are the template's ``gap`` apart, and the region moves with the rest
+      of the slide when a title or takeaway is added or removed.
+    - "slide": the whole slide, from its top left corner, for anything
+      outside the content area: a footer, a logo, a side panel. The region
+      is exactly where its fractions say, with no gap, and stays there.
+
+    The image is scaled to fit without distortion and centered. Slots are
+    numbered (:attr:`ImageShape.slot`) in the order the template lists them.
     """
 
     name: str
@@ -33,14 +44,15 @@ class ImageSlot:
     top: float = 0.0
     width: float = 1.0
     height: float = 1.0
+    area: str = "content"
 
 
 @dataclass(frozen=True)
 class TextBox:
     """A text region of a :class:`SlideTemplate`.
 
-    ``name`` and the position are as for :class:`ImageSlot`. ``style`` is
-    the name of a theme style, such as "body" (the theme's body size and
+    ``name``, the position and ``area`` are as for :class:`ImageSlot`.
+    ``style`` is the name of a theme style, such as "body" (the theme's body size and
     text color, left aligned), "caption" (the caption size, muted and
     centered) or one of your own from ``Theme(styles=...)``, or a
     :class:`TextStyle`. ``size`` (points), ``align`` ("left", "center",
@@ -56,6 +68,7 @@ class TextBox:
     size: Optional[float] = None
     align: Optional[str] = None
     anchor: str = "top"
+    area: str = "content"
 
 
 @dataclass(frozen=True)
@@ -68,7 +81,8 @@ class TableSlot:
     table is as wide as the region and starts at its top, and its rows are
     as tall as their text needs; if that's taller than the region, it's
     handled as ``Deck(overflow=...)`` says. ``slide.tables[name]`` formats
-    it, and :meth:`Slide.set_table` replaces its data.
+    it, and :meth:`Slide.set_table` replaces its data. ``area`` is as for
+    :class:`ImageSlot`.
     """
 
     name: str
@@ -76,6 +90,7 @@ class TableSlot:
     top: float = 0.0
     width: float = 1.0
     height: float = 1.0
+    area: str = "content"
 
 
 Region = Union[ImageSlot, TextBox, TableSlot]
@@ -92,7 +107,9 @@ class SlideTemplate:
         :class:`ImageSlot`, :class:`TextBox` and :class:`TableSlot` regions, positioned as
         fractions of the area below the slide title (with a PowerPoint
         template, its content placeholder). Neighboring regions are ``gap``
-        apart.
+        apart. A region with ``area="slide"`` is positioned as fractions of
+        the whole slide instead, so it can go anywhere: below the content
+        area, beside it, over the title.
     gap:
         Space between neighboring regions, in inches (default 0.3, as on
         the built-in templates). Regions at the edge of the area stay flush
@@ -114,6 +131,7 @@ class SlideTemplate:
     ``three_up = SlideTemplate("three_up", [ImageSlot("a", 0, 0, 1/3, 1), ImageSlot("b", 1/3, 0, 1/3, 1), ImageSlot("c", 2/3, 0, 1/3, 1)])``
     ``deck.add_slide_template(three_up)  # -> 7``
     ``deck.add_slide(7, a=fig1, b=fig2, c=fig3, title="Three engines")``
+    ``SlideTemplate("chart_footer", [ImageSlot("chart"), TextBox("footer", 0.05, 0.93, 0.6, 0.06, area="slide")])``
 
     :meth:`from_slide` makes a template from a slide of an existing presentation.
     """
@@ -197,10 +215,112 @@ class SlideTemplate:
         template = cls.__new__(cls)
         template._copy = source
         template._origin = (repr(path) if path else "<presentation>", index)
-        regions = [(ImageSlot if image else TextBox)(option, *_fractions(box, source.size))
-                   for option, image, box in source.regions]
+        kinds = {"image": ImageSlot, "text": TextBox, "table": TableSlot}
+        regions = [kinds[role](option, *_fractions(box, source.size)) for option, role, box in source.regions]
         template._setup(name, regions, 0, title=source.title)
         return template
+
+    @classmethod
+    def from_layouts(cls, presentation, layouts: Optional[Sequence[str]] = None) -> List["SlideTemplate"]:
+        """One slide template per slide layout, named as the layout, with an
+        option per placeholder named as the placeholder.
+
+        Made for templates exported from the Template Designer, which add a
+        sample slide for each layout, but it works on any presentation: each
+        layout's template is copied (as by :meth:`from_slide`) from the last
+        slide that uses it. :class:`Deck` does this itself for
+        ``Deck(template="my.design.json")``.
+
+        Parameters
+        ----------
+        presentation:
+            A .pptx file (path or file object), a python-pptx
+            ``Presentation`` or a :class:`Deck`.
+        layouts:
+            The names of the layouts to take. Default: every layout a slide
+            uses.
+
+        Notes
+        -----
+        A template's name is its layout's name, exactly as written ("Two
+        Charts"); :meth:`Deck.add_slide` also finds it by "two_charts". Each
+        placeholder's option is its name (the designer's element name, or
+        the name in PowerPoint's selection pane) in lower case with spaces
+        and other characters as underscores: "Left Chart" is ``left_chart``,
+        "Caption 1" is ``caption_1``. A title placeholder is always
+        ``title``. Picture and chart placeholders take an image, table
+        placeholders a table, the others text. The same names work as
+        attributes of the slides made, as ``slide.left_chart``. Names that
+        can't be keywords get the kind as a suffix ("Notes" is
+        ``notes_text``), and repeats a number (``caption_2``). Layouts no
+        slide uses are left out, and so, with a warning, are those with
+        nothing to fill in.
+
+        Examples
+        --------
+        ``for template in SlideTemplate.from_layouts("designed.pptx"):``
+        ``    deck.add_slide_template(template, replace=True)``
+        ``deck.add_slide("Two Charts", title="EGT", left_chart=fig1, right_chart=fig2)``
+        """
+        from pptx import Presentation
+
+        from .slide_copy import _TITLES, _placeholder_key
+        from .slide_copy import options as slide_options
+
+        prs = getattr(presentation, "prs", presentation)  # a Deck's presentation
+        if not hasattr(prs, "slide_layouts"):
+            prs = Presentation(presentation)
+        last = {}  # layout part name -> the last slide using it, counting from 0
+        for i, slide in enumerate(prs.slides):
+            last[slide.slide_layout.part.partname] = i
+        found = [(layout.name, last[layout.part.partname]) for master in prs.slide_masters
+                 for layout in master.slide_layouts if layout.part.partname in last]
+        if layouts is not None:
+            wanted = list(layouts)
+            missing = [n for n in wanted if n not in {name for name, _ in found}]
+            if missing:
+                raise ValueError(f"No slide uses a layout named {', '.join(map(repr, missing))}; "
+                                 f"the layouts with slides are {', '.join(repr(n) for n, _ in found) or 'none'}")
+            found = [(name, i) for name, i in found if name in wanted]
+
+        from pptx.slide import Slide as PptxSlide
+
+        from .deck import Slide
+
+        templates, taken = [], set()
+        for layout_name, index in found:
+            name, n = layout_name, 1
+            while _template_key(name) in taken:
+                n += 1
+                name = f"{layout_name} ({n})"
+            if name != layout_name:
+                warnings.warn(f"Two layouts are named {layout_name!r}; the second one's template is {name!r}",
+                              stacklevel=2)
+            shapes = slide_options(prs.slides[index])
+            counts: Dict[str, int] = {}
+            for _, _, shape in shapes:
+                counts[shape.name] = counts.get(shape.name, 0) + 1
+            names, used = {}, set(_RESERVED)
+            for _, role, shape in shapes:
+                ph = _placeholder_key(shape._element)
+                if ph and ph[0] in _TITLES or counts[shape.name] > 1:
+                    continue  # the title stays "title"; shapes sharing a name get the default names
+                option = names[shape.name] = _option_name(shape.name, role, used)
+                if hasattr(Slide, option) or hasattr(PptxSlide, option):
+                    warnings.warn(f"Layout {layout_name!r}: slide.{option} is taken by the slide itself; "
+                                  f"use slide.text_boxes / images / tables[{option!r}] for {shape.name!r}",
+                                  stacklevel=2)
+            try:
+                template = cls.from_slide(prs, index, name=name, names=names)
+            except ValueError as exc:
+                if "no pictures or text" not in str(exc):
+                    raise
+                warnings.warn(f"Layout {layout_name!r} has nothing to fill in, so it has no template",
+                              stacklevel=2)
+                continue
+            taken.add(_template_key(name))
+            templates.append(template)
+        return templates
 
     def _setup(self, name: str, regions: Sequence[Region], gap: float, *, title: bool = True) -> None:
         if not isinstance(name, str) or not name:
@@ -236,6 +356,30 @@ class SlideTemplate:
         return f"SlideTemplate({self.name!r}, {list(self.regions)!r}{gap})"
 
 
+def _template_key(name: str) -> str:
+    """A template name as add_slide also finds it: lower case, with spaces
+    and other characters as single underscores ("Two Images" is "two_images")."""
+    return re.sub(r"\W+", "_", name).strip("_").lower()
+
+
+def _option_name(name: str, role: str, used: set) -> str:
+    """The option for a shape named ``name`` (see
+    :meth:`SlideTemplate.from_layouts`), not one of ``used``, which it joins."""
+    option = re.sub(r"\W+", "_", name).strip("_").lower() or role
+    if option[0].isdigit():
+        option = f"{role}_{option}"
+    if not option.isidentifier():
+        option = role
+    if keyword.iskeyword(option) or option in _RESERVED or option == "template":  # add_slide's own parameter
+        option = f"{option}_{role}"
+    base, n = option, 1
+    while option in used:
+        n += 1
+        option = f"{base}_{n}"
+    used.add(option)
+    return option
+
+
 def _fractions(box, size):
     """An EMU ``(left, top, width, height)`` box as fractions of a slide ``size``."""
     left, top, width, height = box
@@ -253,9 +397,15 @@ def _check_region(template: str, r) -> None:
         raise TypeError(f"SlideTemplate {template!r}: regions must be ImageSlot, TextBox or TableSlot, not {r!r}")
     if not r.name.isidentifier() or r.name in _RESERVED:
         raise ValueError(f"SlideTemplate {template!r}: {r.name!r} can't be a region name")
+    if r.area not in _AREAS:
+        raise ValueError(f"SlideTemplate {template!r}: region {r.name!r} area must be one of {_AREAS}, "
+                         f"not {r.area!r}")
+    of = "the whole slide" if r.area == "slide" else "the content area below the title"
     for start, size, what in ((r.left, r.width, "left/width"), (r.top, r.height, "top/height")):
         if not (0 <= start < 1 and 0 < size and start + size <= 1 + 1e-9):
-            raise ValueError(f"SlideTemplate {template!r}: region {r.name!r} {what} must stay within 0 to 1")
+            hint = "" if r.area == "slide" else "; to place it outside the content area, give it area=\"slide\""
+            raise ValueError(f"SlideTemplate {template!r}: region {r.name!r} {what} must stay within 0 to 1, "
+                             f"as fractions of {of}{hint}")
     if isinstance(r, TextBox):
         if not (isinstance(r.style, TextStyle) or isinstance(r.style, str) and r.style):
             raise ValueError(f"SlideTemplate {template!r}: region {r.name!r} style must be a style name or a TextStyle")

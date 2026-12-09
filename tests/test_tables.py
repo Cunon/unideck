@@ -96,8 +96,8 @@ def test_bad_table_data_is_refused():
 def test_table_slide_is_template_6_and_has_the_default_look():
     deck = Deck()
     assert deck.slide_templates[6] == "table"
-    slide = deck.add_slide(6, title="Peak EGT", data=ROWS)
-    t = slide.tables["data"]
+    slide = deck.add_slide(6, title="Peak EGT", table=ROWS)
+    t = slide.tables["table"]
     table = t.table
     assert _texts(table) == [["Engine", "Peak (°C)", "Note"], ["A", "684", "Stable"],
                              ["B", "695.25", "Watch"], ["C", "718", "Hottest"]]
@@ -109,25 +109,25 @@ def test_table_slide_is_template_6_and_has_the_default_look():
     assert table.cell(1, 1).text_frame.paragraphs[0].alignment == PP_ALIGN.RIGHT  # a column of numbers
     assert table.cell(0, 1).text_frame.paragraphs[0].alignment == PP_ALIGN.RIGHT
     assert table.cell(2, 2).text_frame.paragraphs[0].runs[0].font.bold  # **Watch** is Markdown
-    assert t.shape.width == slide._tables["data"].box.width
+    assert t.shape.width == slide._tables["table"].box.width
     assert t.shape.height == sum(row.height for row in table.rows)
-    assert slide._options["data"] is ROWS and slide.slide_template == "table"
+    assert slide._options["table"] is ROWS and slide.slide_template == "table"
 
 
 def test_rows_grow_to_fit_their_text():
     deck = Deck()
-    t = deck.add_slide("table", data=[["a", "b"], ["one line", "x"], ["two\nlines", "y"]]).tables["data"]
+    t = deck.add_slide("table", table=[["a", "b"], ["one line", "x"], ["two\nlines", "y"]]).tables["table"]
     one, two = t.table.rows[1].height, t.table.rows[2].height
     assert two > one * 1.6
 
 
 def test_font_size_option_and_theme_table_size():
     deck = Deck(theme=Theme(table_size=11))
-    small = deck.add_slide("table", data=ROWS).tables["data"]
+    small = deck.add_slide("table", table=ROWS).tables["table"]
     assert small.font_size == 11
-    assert deck.add_slide("table", data=ROWS, font_size=20).tables["data"].font_size == 20
+    assert deck.add_slide("table", table=ROWS, font_size=20).tables["table"].font_size == 20
     with pytest.raises(ValueError, match="font_size"):
-        deck.add_slide("table", data=ROWS, font_size=0)
+        deck.add_slide("table", table=ROWS, font_size=0)
     assert len(deck.slides) == 2  # the bad slide wasn't left behind
 
 
@@ -154,7 +154,7 @@ def test_table_slots_in_your_own_templates():
 
 def test_table_wide_formatting():
     deck = Deck()
-    t = deck.add_slide("table", data=[["a", "b"]] + [[str(i), i] for i in range(4)]).tables["data"]
+    t = deck.add_slide("table", table=[["a", "b"]] + [[str(i), i] for i in range(4)]).tables["table"]
     assert t.formatting["grid"] == "horizontal" and t.band_color == BAND and t.header_fill == "2563EB"
 
     t.header_fill, t.header_font_color = "1E3A8A", "FDE68A"
@@ -183,7 +183,7 @@ def test_table_wide_formatting():
     assert t.column_widths == [6, 3]
     t.left, t.top = 2, 3
     assert (t.shape.left, t.shape.top) == (Inches(2), Inches(3))
-    assert "left" not in t.formatting and "TableShape('data', 5 x 2" in repr(t)
+    assert "left" not in t.formatting and "TableShape('table', 5 x 2" in repr(t)
 
     with pytest.raises(ValueError, match="needs 2 width"):
         t.column_widths = [1, 2, 3]
@@ -193,7 +193,7 @@ def test_table_wide_formatting():
 
 def test_cells_rows_and_columns():
     deck = Deck()
-    t = deck.add_slide("table", data=ROWS).tables["data"]
+    t = deck.add_slide("table", table=ROWS).tables["table"]
     t.column(-1).align = "center"
     assert t.column(2).align == "center" and t.column(0).align == "left"
     t.row(2).fill_color = "FEF3C7"
@@ -218,7 +218,7 @@ def test_cells_rows_and_columns():
 
 def test_header_attributes_need_a_header():
     deck = Deck()
-    t = deck.add_slide("table", data=Table(ROWS, header=False)).tables["data"]
+    t = deck.add_slide("table", table=Table(ROWS, header=False)).tables["table"]
     assert not t.has_header and t.header is None and t.header_fill is None
     with pytest.raises(ValueError, match="has none"):
         t.header_fill = "000000"
@@ -227,25 +227,25 @@ def test_header_attributes_need_a_header():
 
 def test_set_table_keeps_the_formatting():
     deck = Deck()
-    slide = deck.add_slide("table", data=ROWS)
-    t = slide.tables["data"]
+    slide = deck.add_slide("table", table=ROWS)
+    t = slide.tables["table"]
     t.header_fill, t.grid = "1E3A8A", "all"
     t.cell(3, 1).font_color = "DC2626"
     t.column(-1).bold = True
     t.left = 2
 
-    slide.set_table(data=ROWS[:3])  # fewer rows: row 3's change has nowhere to go
+    slide.set_table(table=ROWS[:3])  # fewer rows: row 3's change has nowhere to go
     assert t.rows == 3 and t.header_fill == "1E3A8A" and t.grid == "all"
     assert t.column(-1).bold and t.shape.left == Inches(2)
-    slide.set_table(data=ROWS)
+    slide.set_table(table=ROWS)
     assert t.cell(3, 1).font_color == "DC2626"
-    assert slide._options["data"] is ROWS
+    assert slide._options["table"] is ROWS
 
-    slide.set_table(data=None)
-    assert t.shape is None and t.rows == 0 and "data" not in slide._options
-    slide.set_table(data={"x": [1]})
+    slide.set_table(table=None)
+    assert t.shape is None and t.rows == 0 and "table" not in slide._options
+    slide.set_table(table={"x": [1]})
     assert t.header_fill == "1E3A8A" and t.values == [["x"], ["1"]]
-    with pytest.raises(TypeError, match="tables are 'data'"):
+    with pytest.raises(TypeError, match="tables are 'table'"):
         slide.set_table(other=ROWS)
 
 
@@ -253,9 +253,9 @@ def test_reading_changes_nothing():
     from lxml import etree
 
     deck = Deck()
-    slide = deck.add_slide("table", data=ROWS)
+    slide = deck.add_slide("table", table=ROWS)
     before = etree.tostring(slide.pptx._element)
-    t = slide.tables["data"]
+    t = slide.tables["table"]
     for view in (t, t.header, t.body, t.row(1), t.column(-1), t.cell(1, 1)):
         repr(view), view.text if view is not t else t.values
     for name in ("font", "font_size", "font_color", "bold", "italic", "underline", "align", "anchor",
@@ -271,22 +271,22 @@ def test_reading_changes_nothing():
 def test_a_table_too_tall_for_its_space():
     big = {"x": list(range(40)), "y": list(range(40))}
     with pytest.warns(TextOverflowWarning, match="table on slide 1 is .* too tall"):
-        Deck().add_slide("table", data=big)
+        Deck().add_slide("table", table=big)
 
     deck = Deck(overflow="shrink")
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        t = deck.add_slide("table", data={"x": list(range(22))}).tables["data"]
-    assert t.font_size < 14 and Inches(t.height) <= deck.slides[0]._tables["data"].box.height * 1.01
+        t = deck.add_slide("table", table={"x": list(range(22))}).tables["table"]
+    assert t.font_size < 14 and Inches(t.height) <= deck.slides[0]._tables["table"].box.height * 1.01
 
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        Deck(overflow="ignore").add_slide("table", data=big)
+        Deck(overflow="ignore").add_slide("table", table=big)
 
 
 def test_a_bigger_font_is_checked_again():
     deck = Deck()
-    t = deck.add_slide("table", data={"x": list(range(12))}).tables["data"]
+    t = deck.add_slide("table", table={"x": list(range(12))}).tables["table"]
     with pytest.warns(TextOverflowWarning):
         t.font_size = 40
 
@@ -332,8 +332,8 @@ def test_tables_of_other_presentations():
 
 def test_builtin_renderer_draws_tables():
     deck = Deck()
-    slide = deck.add_slide("table", data=ROWS)
-    t = slide.tables["data"]
+    slide = deck.add_slide("table", table=ROWS)
+    t = slide.tables["table"]
     t.header_fill = "DC2626"
     image = slide.render(engine="builtin").convert("RGB")
     scale = image.width / deck.prs.slide_width

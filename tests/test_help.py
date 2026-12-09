@@ -17,7 +17,7 @@ def test_overview_lists_every_public_method(capsys):
             assert name in out
     assert "THIS DECK" in out
     assert "Other" not in out  # every method is in a category
-    assert "'image_text'  text, image, title, text_side, image_fraction, font_size" in out
+    assert "'image_text'  text, image, title, takeaway, text_side, image_fraction" in out
 
 
 def test_overview_numbers_the_decks_templates(capsys):
@@ -44,7 +44,7 @@ def test_overview_shows_the_decks_theme(capsys):
     "topic, expected",
     [
         ("add_slide", "image_fraction"),
-        ("Slide.set_image", "slide.set_image(image, slot=0, *, alt_text=None)"),
+        ("Slide.set_image", "slide.set_image(*, alt_text=None, **images)"),
         ("set_image", "slide.set_image"),
         ("render", "See also Slide.render"),
         ("Theme", "accent_color"),
@@ -96,7 +96,7 @@ def test_template_topic_lists_its_options(capsys, topic):
     Deck().help(topic)
     out = capsys.readouterr().out
     assert "Slide template 4 or 'image_text'" in out
-    assert "deck.add_slide('image_text', text=None, image=None, title=None, text_side='right'," in out
+    assert "deck.add_slide('image_text', text=None, image=None, title=None, takeaway=None," in out
     assert "image_fraction:" in out and "THIS SLIDE" not in out
 
 
@@ -134,7 +134,7 @@ def test_slide_help_shows_its_values(capsys):
     assert "text = ['Peak']" in out
     assert "image_fraction = 0.5\n" in out
     assert "text_side = 'right'  (default)" in out
-    assert "image = slot 0, empty: slide.set_image(image, 0)" in out
+    assert "image = slot 0, empty: slide.set_image(image=...)" in out
 
 
 def test_custom_slide_help_shows_slot_state(capsys):
