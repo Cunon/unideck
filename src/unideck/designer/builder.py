@@ -1346,14 +1346,23 @@ def populate(layout, spec_layout: dict[str, Any], env: BuildEnv, source: str | N
         else:
             plan.append(("new", el, None))
 
-    used_by = (env.meta.get(source) or {}).get("usedBySlides", 0) if source else 0
+    # -- the base slides on this very layout (a clone has none), by the placeholder idx they fill --
+    slide_phs = [_ph_idx_in_tree(slide.shapes._spTree) for slide in layout.used_by_slides] if source else []
+    removed, affected = [], set()
     for sid, child in tree_shapes.items():
         if sid not in claimed:
-            if used_by and child.find("./*/" + qn("p:nvPr") + "/" + qn("p:ph")) is not None:
-                env.warnings.append(
-                    f"Removed a placeholder from “{layout.name}”, which {used_by} slide(s) in the base file use; "
-                    "content in that placeholder will fall back to the slide master's position and style.")
+            ph = child.find("./*/" + qn("p:nvPr") + "/" + qn("p:ph"))
+            users = {i for i, used in enumerate(slide_phs) if ph is not None and int(ph.get("idx", "0")) in used}
+            if users:
+                c_nv_pr = child.find(".//" + qn("p:cNvPr"))
+                removed.append((c_nv_pr.get("name") if c_nv_pr is not None else None) or "a placeholder")
+                affected |= users
             spTree.remove(child)
+    if removed:
+        names = ", ".join(f"“{n}”" for n in removed)
+        env.warnings.append(
+            f"Removed {names} from layout “{layout.name}”, which {len(affected)} slide(s) in the base file fill in; "
+            "their content there falls back to the slide master's position and style.")
 
     next_id = _next_shape_id(spTree)
     ph_used = _ph_idx_in_tree(spTree)
@@ -1571,11 +1580,21 @@ def open_presentation(data: bytes | None):
         raise SpecError(f"cannot use that file as a base template: {e}")
 
 
+def _drop_slides(prs) -> None:
+    """Take every slide out of ``prs`` (their parts are left out when it's saved)."""
+    id_list = prs.slides._sldIdLst
+    for sld_id in list(id_list):
+        prs.part.drop_rel(sld_id.rId)
+        id_list.remove(sld_id)
+
+
 def build_with_report(spec: dict[str, Any], base_template_bytes: bytes | None = None) -> tuple[bytes, list[str]]:
     """Build the template; return (file bytes, warnings for the user)."""
     schema = load_schema()
     spec = resolve_assets(spec)
     prs = open_presentation(base_template_bytes)
+    if not (spec.get("output") or {}).get("keepSlides", True):
+        _drop_slides(prs)  # -- before anything counts the slides using a layout
     had_sld_id_lst = prs.part._element.find(qn("p:sldIdLst")) is not None
     env = BuildEnv(prs, base_template_bytes, schema)
     env.backgrounds = spec.get("backgrounds") or {}

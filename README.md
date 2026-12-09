@@ -706,6 +706,13 @@ shrinking it if you add more. `overflow="ignore"` turns the check off. The
 measurement is close but not exact where fonts are substituted, so leave
 some room.
 
+A template's own autofit setting comes first: a placeholder set to "shrink
+text on overflow" (the Template Designer's **Autofit**, or what it inherits
+from the slide master) is shrunk as with `overflow="shrink"`, and one set to
+"resize shape to fit text" isn't checked. Either way, you're only warned when
+the text doesn't fit even at half size. Set a placeholder to "Do not autofit"
+to have its text checked as `overflow` says.
+
 ### Formatting part of a line
 
 A `Span` is a piece of text with its own formatting, and `Rich` joins

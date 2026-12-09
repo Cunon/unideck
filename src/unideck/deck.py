@@ -53,6 +53,7 @@ _OVERFLOW = ("warn", "shrink", "ignore")
 # Autofit steps for overflow="shrink", largest first: (font scale, line spacing cut).
 _SHRINK_STEPS = [(s / 1000, 0.0 if s > 900 else 0.1 if s > 800 else 0.2) for s in range(975, 499, -25)]
 _FITS = 0.01  # text this much (a fraction of its box) too tall still counts as fitting
+_TEMPLATE_FIT = "_unideck_template_fit"  # on a copied template's text shape: its autofit (see Deck._fit_shape)
 
 _TITLE_TYPES = (PP_PLACEHOLDER.TITLE, PP_PLACEHOLDER.CENTER_TITLE)
 _SUBTITLE_TYPES = (PP_PLACEHOLDER.SUBTITLE, PP_PLACEHOLDER.BODY)
@@ -763,8 +764,10 @@ class Deck:
         "warn" (default) warns with a :class:`TextOverflowWarning`,
         "shrink" sets the box to shrink its text on overflow (PowerPoint's
         autofit) by as much as it needs, down to half size, and "ignore"
-        doesn't check. Can be changed later through the attribute of the
-        same name.
+        doesn't check. A template placeholder's own autofit comes first:
+        "shrink text on overflow" shrinks as "shrink" does, and "resize
+        shape to fit text" isn't checked. Can be changed later through the
+        attribute of the same name.
     """
 
     def __init__(
@@ -1372,6 +1375,8 @@ class Deck:
     def _copied_text(self, slide, source, name: str, size, below, text: TextLike):
         """Option ``name``'s text box on a copied slide, holding ``text``."""
         shape = source.add_text(slide, name, size, below)
+        # Kept with the shape, as Deck(overflow="shrink") rewrites its autofit.
+        setattr(shape, _TEMPLATE_FIT, source.autofit(name))
         bulleted = source.bulleted(name)
         return shape, self._fill_placeholder(slide, shape, text, bullets=bulleted, make_bullets=not bulleted)
 
@@ -2088,12 +2093,20 @@ class Deck:
             return
 
     def _fit_shape(self, measure, shape, index: Optional[int]) -> None:
+        # The template's autofit (as the Template Designer's "Autofit") outranks
+        # the deck's overflow setting: its text shrinks, or its box grows.
+        fit = getattr(shape, _TEMPLATE_FIT) if hasattr(shape, _TEMPLATE_FIT) else \
+            measure.placeholder_autofit(shape._element)
+        if fit == "resize":
+            return  # PowerPoint makes the box as tall as its text
         body_pr = shape.text_frame._txBody.bodyPr
-        shrink = self.overflow == "shrink"
+        shrink = self.overflow == "shrink" or fit == "shrink"
         if shrink:
             _set_autofit(body_pr, None)  # measure the text at full size
         over = measure.overflow(shape._element)
         if over <= _FITS:
+            if fit == "shrink":
+                _set_autofit(body_pr, 1.0)  # fits at full size, and still shrinks if text is added
             return
         if shrink:
             # The largest step that fits; overflow shrinks as the scale does.
@@ -2191,7 +2204,7 @@ def _set_autofit(body_pr, font_scale: Optional[float], spacing_cut: float = 0.0)
                 body_pr.remove(el)
     if font_scale is None:
         return
-    attrs = {"fontScale": str(round(font_scale * 100000))}
+    attrs = {"fontScale": str(round(font_scale * 100000))} if font_scale < 1 else {}
     if spacing_cut:
         attrs["lnSpcReduction"] = str(round(spacing_cut * 100000))
     body_pr.insert_element_before(body_pr.makeelement(qn("a:normAutofit"), attrs),

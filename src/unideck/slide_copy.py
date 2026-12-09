@@ -19,7 +19,7 @@ from pptx.opc.constants import RELATIONSHIP_TYPE as RT
 from pptx.oxml.ns import qn
 from pptx.parts.image import ImagePart
 
-from .draw import _NS, _placeholder_key, _placeholders, master_text_style, placeholder_bases
+from .draw import _NS, _placeholder_key, _placeholders, autofit_of, master_text_style, placeholder_bases
 
 SAMPLE_LABEL_NAME = "unideck sample label"  # as in designer/builder.py
 
@@ -149,6 +149,13 @@ class SlideCopy:
         _insert(slide, el, below)
         return slide.shapes._shape_factory(el)
 
+    def autofit(self, name: str) -> Optional[str]:
+        """How text option ``name`` fits its text, if it was a placeholder
+        whose layout or master says ("shrink", "resize" or "none"); None
+        otherwise. A text box's own autofit isn't a template's: PowerPoint
+        and python-pptx give one to every text box they make."""
+        return self._autofit.get(name)
+
     def bulleted(self, name: str) -> bool:
         """Whether option ``name``'s text has bullets of its own."""
         return name in self._bulleted
@@ -256,6 +263,9 @@ class SlideCopy:
             self._items[spot] = (el, name, role == "image")
             if name != "title":
                 self.regions.append((name, role, box))
+        # How each option that was a placeholder fits its text, as its layout or master said (see autofit).
+        self._autofit = {name: autofit_of(el.find("p:txBody/a:bodyPr", _NS))
+                         for el, name, _ in self._items if name is not None and _placeholder_key(el)}
         for el, name, _ in self._items:  # only a title keeps its placeholder, for the outline view
             if name != "title":
                 _drop_placeholder(el)

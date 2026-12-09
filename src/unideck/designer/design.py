@@ -234,7 +234,9 @@ def deck_template(design: dict[str, Any] | str | Path) -> tuple[bytes, list]:
     from ..templates import SlideTemplate
 
     spec = copy.deepcopy(design if isinstance(design, dict) else load_design(design))
-    spec.setdefault("output", {}).update(samples=True, format="pptx")
+    # -- the deck drops the base file's own slides, so they're left out of the build: notes about
+    # -- them would be noise, and the sample slides are then the only ones using the layouts
+    spec.setdefault("output", {}).update(samples=True, format="pptx", keepSlides=False)
     data, notes = build_design(spec)
     for note in notes:
         warnings.warn(f"Building the design's template: {note}", stacklevel=3)

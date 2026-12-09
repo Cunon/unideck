@@ -10,10 +10,12 @@
 <header id="topbar">
   <div class="brand"><span class="logo">▦</span> Template Designer</div>
   <input id="docName" class="doc-name" spellcheck="false" title="Template name (used for the file name)">
+  <span id="fileState" class="file-state"></span>
   <div class="tb-group">
     <button data-cmd="new" title="Start a new template">New</button>
-    <button data-cmd="open" title="Open a saved design (.json), or a PowerPoint file (.pptx/.potx) to build a template from its layouts">Open…</button>
-    <button data-cmd="save" title="Save the design so you can edit it later (Ctrl+S)">Save design</button>
+    <button data-cmd="open" title="Open a saved design (.json), or a PowerPoint file (.pptx/.potx) to build a template from its layouts (Ctrl+O). You can also drop a file on the window.">Open…</button>
+    <button data-cmd="save" title="Save the design so you can edit it later (Ctrl+S)">Save</button>
+    <button data-cmd="saveAs" title="Save the design under a new name (Ctrl+Shift+S)">Save as…</button>
   </div>
   <div class="tb-group">
     <button data-cmd="undo" title="Undo (Ctrl+Z)" class="icon">↶</button>
@@ -37,7 +39,8 @@
   </div>
   <div class="spacer"></div>
   <span id="buildStatus" class="build-status"></span>
-  <button data-cmd="build" class="primary" id="exportBtn" title="Build the template file">Export .pptx</button>
+  <button data-cmd="build" class="primary" id="exportBtn" title="Build the template file (Ctrl+E)">Export .pptx</button>
+  <button data-cmd="shortcuts" class="icon" title="Keyboard shortcuts (?)">?</button>
 </header>
 
 <main id="app">

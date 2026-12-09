@@ -532,6 +532,17 @@ class TextMeasure:
         room = max(bottom - top, 1)
         return max(0.0, layout.height() / room - 1)
 
+    def placeholder_autofit(self, el) -> Optional[str]:
+        """How placeholder ``el``'s layout (or, failing that, its master)
+        has its text fit: "shrink" (shrink text on overflow), "resize"
+        (resize the shape to fit its text), "none", or None if neither
+        says, or ``el`` isn't a placeholder."""
+        ph = _placeholder_key(el)
+        for base in self.d._bases(ph) if ph else []:
+            fit = autofit_of(base.find("p:txBody/a:bodyPr", _NS))
+            if fit is not None:
+                return fit
+        return None
 
     def table_rows(self, frame) -> List[int]:
         """The height (EMU) each row of the table in ``frame`` (a
@@ -944,6 +955,17 @@ def _placeholder_key(el):
         return None
     idx = ph.get("idx")
     return ph.get("type", "obj"), int(idx) if idx is not None else None
+
+
+def autofit_of(body_pr) -> Optional[str]:
+    """The autofit a text body's ``a:bodyPr`` sets: "shrink", "resize",
+    "none", or None if it sets none."""
+    if body_pr is None:
+        return None
+    for tag, fit in (("normAutofit", "shrink"), ("spAutoFit", "resize"), ("noAutofit", "none")):
+        if body_pr.find(f"a:{tag}", _NS) is not None:
+            return fit
+    return None
 
 
 def placeholder_bases(ph, layout_ph, master_ph) -> list:

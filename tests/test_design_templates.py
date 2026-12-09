@@ -208,3 +208,107 @@ def test_help_finds_a_replaced_built_in(design, capsys):
     pair = deck.add_image_pairs([_png(), _png()], takeaways=["t"])[0]  # made by the built-in
     pair.help()
     assert "Slide template 'two_images'" in capsys.readouterr().out
+
+
+# ------------------------------------------------- notes about the base file's slides
+
+def _base_with_slides():
+    """A base file with a slide on every layout, its text placeholders filled in."""
+    base = Presentation()
+    for layout in base.slide_layouts:
+        slide = base.slides.add_slide(layout)
+        for ph in slide.placeholders:
+            if ph.has_text_frame:
+                ph.text_frame.text = "Old text"
+    buf = io.BytesIO()
+    base.save(buf)
+    return buf.getvalue()
+
+
+def _without(layout, *ph_types):
+    layout["elements"] = [e for e in layout["elements"] if e.get("ph.type") not in ph_types]
+
+
+def test_a_deck_template_has_no_notes_about_the_base_files_slides():
+    design = td.design_from_file(_base_with_slides(), "base.pptx")
+    for layout in design["layouts"]:
+        _without(layout, "dt", "ftr", "sldNum", "obj")  # the base slides fill in the content ones
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        deck = Deck(template=design)
+    assert not [w for w in caught if "base file" in str(w.message)]
+    assert "Two Content" in deck.slide_templates.values()
+
+
+def test_export_notes_removed_placeholders_once_per_layout_and_only_when_slides_fill_them():
+    design = td.design_from_file(_base_with_slides(), "base.pptx", layouts=["Title Slide", "Two Content"])
+    for layout in design["layouts"]:
+        _without(layout, "dt", "ftr", "sldNum")  # no base slide has these: nothing to say
+    two = next(lay for lay in design["layouts"] if lay["name"] == "Two Content")
+    copy_of_two = copy.deepcopy(two)
+    copy_of_two["name"] = "Two Content copy"
+    _without(two, "obj")
+    _without(copy_of_two, "obj")  # a copy of the layout has no slides of its own
+    design["layouts"].append(copy_of_two)
+    _, notes = td.build_design(design)
+    removed = [n for n in notes if n.startswith("Removed")]
+    assert len(removed) == 1
+    assert "“Two Content”" in removed[0] and "Content Placeholder 2" in removed[0] \
+        and "Content Placeholder 3" in removed[0] and "1 slide(s)" in removed[0]
+
+
+# ------------------------------------------------------------- autofit and overflow
+
+LONG = ["a moderately long line of text"] * 5
+
+
+@pytest.mark.parametrize("autofit, warns", [("shrink", False), ("resize", False), ("none", True)])
+def test_a_designed_placeholders_autofit_outranks_the_overflow_warning(autofit, warns):
+    from unideck import TextOverflowWarning
+
+    design = td.new_design("Fit")
+    design["layouts"] = [td.new_layout("Fit", [TITLE, dict(_ph("body", "Body", y=2, w=6, h=1.5),
+                                                           **{"frame.autofit": autofit})])]
+    deck = Deck(template=design)
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        slide = deck.add_slide("Fit", title="X", body=LONG[:4])
+        slide.set_text(body=LONG)  # checked again when the text changes
+    assert any(issubclass(w.category, TextOverflowWarning) for w in caught) is warns
+    body_pr = slide.pptx.shapes[1].text_frame._txBody.bodyPr
+    if autofit == "shrink":  # shrunk now, rather than when someone edits it in PowerPoint
+        assert int(body_pr.find("{*}normAutofit").get("fontScale")) < 100000
+
+
+def test_a_shrinking_placeholder_still_warns_when_half_size_is_too_big():
+    from unideck import TextOverflowWarning
+
+    design = td.new_design("Fit")
+    design["layouts"] = [td.new_layout("Fit", [TITLE, dict(_ph("body", "Body", y=2, w=6, h=0.6),
+                                                           **{"frame.autofit": "shrink"})])]
+    deck = Deck(template=design)
+    with pytest.warns(TextOverflowWarning, match="even at 50% size"):
+        deck.add_slide("Fit", title="X", body=LONG * 4)
+
+
+def test_text_that_fits_keeps_the_templates_shrink_setting():
+    design = td.new_design("Fit")
+    design["layouts"] = [td.new_layout("Fit", [TITLE, dict(_ph("body", "Body", y=2, w=6, h=1.5),
+                                                           **{"frame.autofit": "shrink"})])]
+    for overflow in ("warn", "shrink"):
+        slide = Deck(template=design, overflow=overflow).add_slide("Fit", title="X", body="Short")
+        assert slide.pptx.shapes[1].text_frame._txBody.bodyPr.find("{*}normAutofit") is not None
+
+
+def test_a_copied_text_box_is_still_checked_whatever_its_own_autofit():
+    from pptx.util import Inches
+
+    from unideck import TextOverflowWarning
+
+    prs = Presentation()
+    box = prs.slides.add_slide(prs.slide_layouts[6]).shapes.add_textbox(Inches(1), Inches(1), Inches(3), Inches(0.5))
+    box.name, box.text_frame.text, box.text_frame.word_wrap = "Note", "x", True  # python-pptx sets spAutoFit
+    deck = Deck()
+    deck.add_slide_template(SlideTemplate.from_slide(prs, 0, name="Copied", names={"Note": "note"}))
+    with pytest.warns(TextOverflowWarning):
+        deck.add_slide("Copied", note="lots of words " * 60)

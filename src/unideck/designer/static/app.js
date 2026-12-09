@@ -14,6 +14,7 @@
 
 const APP_ID = 'pptx-template-designer';
 const AUTOSAVE_KEY = 'pptx-template-designer.autosave';
+const FILE_KEY = 'pptx-template-designer.file'; // the autosaved design's file name and whether it has unsaved changes
 const PX_PER_IN_100 = 96; // zoom label: 100% = 96 px per inch
 
 let SCHEMA = null;
@@ -376,6 +377,7 @@ function commit() {
   hist.idx = hist.stack.length - 1;
   autosave();
   updateToolbar();
+  updateFileState();
 }
 function restore(s) {
   const { doc: d, layoutIdx } = JSON.parse(s);
@@ -385,6 +387,7 @@ function restore(s) {
   ui.sel = ui.sel.filter((id) => elById(id));
   renderAll();
   autosave();
+  updateFileState();
 }
 function undo() {
   if (hist.idx <= 0) return;
@@ -400,7 +403,7 @@ function redo() {
 let autosaveWarned = false;
 const autosave = debounce(() => {
   try {
-    localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(exportDesign()));
+    storeSession();
     $('#statusRight').textContent = 'Autosaved ' + new Date().toLocaleTimeString();
   } catch (e) {
     if (!autosaveWarned) {
@@ -409,6 +412,12 @@ const autosave = debounce(() => {
     }
   }
 }, 600);
+
+// The design and its file state go into local storage together, so they always match
+function storeSession() {
+  localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(exportDesign()));
+  localStorage.setItem(FILE_KEY, JSON.stringify({ name: file.name, dirty: isDirty() }));
+}
 
 function exportDesign() {
   const used = referencedAssets();
@@ -1837,7 +1846,8 @@ function renderTemplatePanel(panel) {
   panel.append(groupSection('out', 'Export', outNodes));
   panel.append(h('div', { class: 'panel-actions' },
     h('button', { class: 'primary', onclick: buildTemplate }, `Export .${out.format}`),
-    h('button', { onclick: saveDesign }, 'Save design (.json)')));
+    h('button', { onclick: saveDesign }, 'Save design (.json)'),
+    h('button', { onclick: saveDesignAs }, 'Save as…')));
   panel.append(h('div', { class: 'panel-note', html:
     'The exported file contains your layouts as real PowerPoint slide layouts. Save a <b>.potx</b> (or save the .pptx as a template from PowerPoint) to use it with <b>File ▸ New</b>. The design file (.json) keeps everything editable here, including images. You can also build it from the command line:<br><code>unideck-designer build design.json out.pptx</code>' }));
 }
@@ -2009,7 +2019,7 @@ function showImportDialog(fileName, dataUrl, info) {
   const chosen = new Set(info.layouts.map((_, i) => i));
   const backdrop = h('div', { class: 'modal-backdrop' });
   const close = () => { backdrop.remove(); document.removeEventListener('keydown', onKey, true); };
-  const onKey = (e) => { if (e.key === 'Escape') { e.stopPropagation(); close(); } };
+  const onKey = (e) => { if (e.key === 'Escape' && isTopModal(backdrop)) { e.stopPropagation(); close(); } };
   document.addEventListener('keydown', onKey, true);
 
   const count = h('span', { class: 'muted small' });
@@ -2072,10 +2082,10 @@ function showImportDialog(fileName, dataUrl, info) {
     h('label', {}, keepOthers, h('span', {}, 'Keep the file’s other (unselected) layouts in the exported template')),
     info.slides ? h('div', { class: 'hint', style: { marginLeft: 0 } }, `The file’s ${info.slides} slide(s) are kept in the export. Layouts those slides use are kept as well.`) : null));
 
-  importBtn.addEventListener('click', () => {
+  importBtn.addEventListener('click', async () => {
     const picked = info.layouts.filter((_, i) => chosen.has(i));
     const mode = modeAdd.checked ? 'add' : 'new';
-    if (mode === 'new' && hasDesign && !confirm('Replace the current design with layouts from this file? Save the current design first if you want to keep it.')) return;
+    if (mode === 'new' && hasDesign && !(await confirmDiscard('Replace the current design with layouts from this file?'))) return;
     close();
     applyImport(fileName, dataUrl, info, picked, mode, keepOthers.checked);
   });
@@ -2128,17 +2138,258 @@ function applyImport(fileName, dataUrl, info, picked, mode, keepOthers) {
     doc.layouts.push(...layouts);
   }
   ui.sel = [];
-  if (mode === 'new') resetHistory(); else commit();
+  if (mode === 'new') { resetHistory(); setFile(null, null, false); } else commit();
   renderAll();
   zoomFit();
   autosave();
   toast(`Imported ${layouts.length} layout${layouts.length === 1 ? '' : 's'} from ${fileName}`);
 }
 
-function saveDesign() {
-  const blob = new Blob([JSON.stringify(exportDesign(), null, 1)], { type: 'application/json' });
-  download(blob, `${safeFileName(doc.name)}.design.json`);
-  toast('Design saved');
+// ------------------------------------------------------------------------------------------
+// saving & opening design files
+// ------------------------------------------------------------------------------------------
+// Where browsers offer the File System Access API (Chrome, Edge), Save writes back to the file that was
+// opened or last saved, and Save as asks where to put it. Elsewhere (Firefox, Safari) a save is a
+// download: Save as asks for the file name, and the browser picks the folder.
+const CAN_PICK = typeof window.showSaveFilePicker === 'function' && typeof window.showOpenFilePicker === 'function';
+const DESIGN_TYPES = [{ description: 'Template design', accept: { 'application/json': ['.json'] } }];
+const OPEN_TYPES = [{ description: 'Designs and PowerPoint files', accept: {
+  'application/json': ['.json'],
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': ['.pptx'],
+  'application/vnd.openxmlformats-officedocument.presentationml.template': ['.potx'] } }];
+// name: the design's file name, or null before it's first saved; handle: where Save writes (picker
+// browsers only); savedHash: hashDoc() as last saved or opened, or null if it never was
+const file = { name: null, handle: null, savedHash: null };
+
+function docState() {
+  const { assets, ...rest } = doc; // assets only change along with the elements that use them
+  return JSON.stringify(rest);
+}
+function hashDoc() {
+  const str = docState();
+  let h1 = 0x811c9dc5, h2 = str.length; // two 32-bit FNV-style hashes, so a collision is far-fetched
+  for (let i = 0; i < str.length; i++) {
+    const c = str.charCodeAt(i);
+    h1 = Math.imul(h1 ^ c, 16777619);
+    h2 = Math.imul(h2 ^ c, 2246822519) + i;
+  }
+  return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36);
+}
+function isDirty() { return file.savedHash !== hashDoc(); }
+
+function setFile(name, handle, saved) {
+  file.name = name;
+  file.handle = handle || null;
+  file.savedHash = saved ? hashDoc() : null;
+  autosave();
+  updateFileState();
+}
+
+function updateFileState() {
+  if (!doc) return;
+  const dirty = isDirty();
+  const label = file.name || doc.name;
+  document.title = `${dirty ? '• ' : ''}${label} · Template Designer`;
+  const el = $('#fileState');
+  if (!el) return;
+  el.classList.toggle('dirty', dirty);
+  const how = !file.name ? 'Save (Ctrl+S) to keep a copy you can open again.'
+    : CAN_PICK && file.handle ? `Save (Ctrl+S) writes to ${file.name}.`
+    : CAN_PICK ? 'Save (Ctrl+S) asks where to save it.' : `Save (Ctrl+S) downloads ${file.name} again.`;
+  if (!file.name) {
+    el.textContent = dirty ? '● Not saved' : '';
+    el.title = dirty ? `This design hasn’t been saved to a file. ${how}` : '';
+  } else {
+    el.textContent = `${dirty ? '●' : '✓'} ${file.name}`;
+    el.title = `${dirty ? `Unsaved changes to ${file.name}` : `All changes saved to ${file.name}`}. ${dirty ? how : ''}`.trim();
+  }
+}
+
+// -- fields commit on "change", which a shortcut doesn't fire: finish the edit first
+function finishEditing() {
+  const a = document.activeElement;
+  if (a && a !== document.body && typeof a.blur === 'function') a.blur();
+}
+
+function designFileName(s) {
+  let n = safeFileName(String(s || '').trim());
+  if (/\.json$/i.test(n)) return n;
+  if (/\.design$/i.test(n)) return n + '.json';
+  return n + '.design.json';
+}
+function designBlob() {
+  return new Blob([JSON.stringify(exportDesign(), null, 1)], { type: 'application/json' });
+}
+async function writeTo(handle, blob) {
+  const w = await handle.createWritable();
+  await w.write(blob);
+  await w.close();
+}
+
+// Save to the design's file; returns whether it was saved
+async function saveDesign() {
+  finishEditing();
+  if (file.handle) {
+    const blob = designBlob();
+    try {
+      await writeTo(file.handle, blob);
+      setFile(file.handle.name, file.handle, true);
+      toast(`Saved ${file.name}`);
+      return true;
+    } catch (e) {
+      if (e.name === 'AbortError') return false;
+      toast(`Could not write ${file.handle.name} (${e.message}). Choose where to save it.`, true);
+      return saveDesignAs();
+    }
+  }
+  if (!CAN_PICK && file.name) {
+    download(designBlob(), file.name);
+    setFile(file.name, null, true);
+    toast(`Saved ${file.name} to your downloads folder`);
+    return true;
+  }
+  return saveDesignAs();
+}
+
+// Save under a new name (and, where the browser allows, place); returns whether it was saved
+async function saveDesignAs() {
+  finishEditing();
+  const suggested = designFileName(file.name || doc.name);
+  if (CAN_PICK) {
+    const blob = designBlob();
+    let handle;
+    try {
+      handle = await window.showSaveFilePicker({ suggestedName: suggested, types: DESIGN_TYPES });
+    } catch (e) {
+      if (e.name !== 'AbortError') toast(`Could not save: ${e.message}`, true);
+      return false;
+    }
+    try {
+      await writeTo(handle, blob);
+    } catch (e) {
+      toast(`Could not write ${handle.name}: ${e.message}`, true);
+      return false;
+    }
+    setFile(handle.name, handle, true);
+    toast(`Saved ${file.name}`);
+    return true;
+  }
+  const name = await askText('Save as', 'File name (your browser saves it in its downloads folder):', suggested, 'Save');
+  if (name === null) return false;
+  const fname = designFileName(name);
+  download(designBlob(), fname);
+  setFile(fname, null, true);
+  toast(`Saved ${fname} to your downloads folder`);
+  return true;
+}
+
+// Before replacing the design: true to go ahead (after saving it, if asked), false to cancel
+async function confirmDiscard(action) {
+  if (!isDirty()) return true;
+  const label = file.name ? `“${file.name}”` : 'this design';
+  const answer = await askChoice('Save changes?', `${action} You have unsaved changes to ${label}.`,
+    [['cancel', 'Cancel'], ['discard', 'Don’t save'], ['save', 'Save', 'primary']]);
+  if (answer === 'save') return saveDesign();
+  return answer === 'discard';
+}
+
+async function openFile() {
+  if (!CAN_PICK) { $('#fileOpen').value = ''; $('#fileOpen').click(); return; }
+  let handle;
+  try {
+    [handle] = await window.showOpenFilePicker({ types: OPEN_TYPES });
+  } catch (e) {
+    if (e.name !== 'AbortError') toast(`Could not open: ${e.message}`, true);
+    return;
+  }
+  openChosenFile(await handle.getFile(), handle);
+}
+
+// A design opens in place of this one; a PowerPoint file opens the import dialog
+async function openChosenFile(f, handle = null) {
+  try {
+    if (/\.(pptx|potx)$/i.test(f.name)) { await openImport(f); return; }
+    const d = JSON.parse(await f.text());
+    if (!d || d.app !== APP_ID || !Array.isArray(d.layouts)) throw new Error('Not a Template Designer design file.');
+    if (!(await confirmDiscard(`Open ${f.name}?`))) return;
+    loadDesign(d);
+    setFile(f.name, handle, true);
+    autosave();
+    toast(`Opened ${f.name}`);
+  } catch (err) {
+    toast(`Could not open ${f.name}: ${err.message}`, true);
+  }
+}
+
+// ------------------------------------------------------------------------------------------
+// small dialogs
+// ------------------------------------------------------------------------------------------
+function openModal(title, body, foot, { narrow = true, onClose } = {}) {
+  const backdrop = h('div', { class: 'modal-backdrop' });
+  const close = () => {
+    backdrop.remove();
+    document.removeEventListener('keydown', onKey, true);
+    if (onClose) onClose();
+  };
+  const onKey = (e) => { if (e.key === 'Escape' && isTopModal(backdrop)) { e.stopPropagation(); e.preventDefault(); close(); } };
+  document.addEventListener('keydown', onKey, true);
+  backdrop.append(h('div', { class: 'modal' + (narrow ? ' narrow' : ''), role: 'dialog', 'aria-label': title },
+    h('div', { class: 'modal-head' }, h('h2', {}, title), h('button', { class: 'icon', title: 'Close', onclick: close }, '✕')),
+    h('div', { class: 'modal-body' }, body),
+    foot ? h('div', { class: 'modal-foot' }, foot) : null));
+  backdrop.addEventListener('pointerdown', (e) => { if (e.target === backdrop) close(); });
+  document.body.append(backdrop);
+  return close;
+}
+
+function isTopModal(backdrop) { return $$('.modal-backdrop').pop() === backdrop; }
+
+// Resolves with the key of the button pressed, or 'cancel'
+function askChoice(title, message, buttons) {
+  return new Promise((resolve) => {
+    let answer = 'cancel';
+    const close = openModal(title, h('p', {}, message), buttons.map(([key, label, cls]) =>
+      h('button', { class: cls || '', 'data-key': key, onclick: () => { answer = key; close(); } }, label)),
+    { onClose: () => resolve(answer) });
+    const def = $$('.modal-backdrop .modal-foot button').pop();
+    if (def) def.focus();
+  });
+}
+
+// Resolves with the text entered, or null
+function askText(title, message, value, okLabel = 'OK') {
+  return new Promise((resolve) => {
+    let answer = null;
+    const input = h('input', { type: 'text', value, style: { width: '100%' }, spellcheck: 'false' });
+    const ok = () => { if (input.value.trim()) { answer = input.value.trim(); close(); } };
+    input.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); ok(); } });
+    const close = openModal(title, [h('p', {}, message), input],
+      [h('button', { onclick: () => close() }, 'Cancel'), h('button', { class: 'primary', onclick: ok }, okLabel)],
+      { onClose: () => resolve(answer) });
+    input.focus();
+    const dot = value.toLowerCase().indexOf('.design.json');
+    input.setSelectionRange(0, dot > 0 ? dot : value.length);
+  });
+}
+
+const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? '⌘' : 'Ctrl';
+function showShortcuts() {
+  const keys = (...ks) => h('span', { class: 'keys' }, ks.flatMap((k, i) => [i ? ' ' : '', h('kbd', {}, k)]));
+  const row = (ks, what) => [keys(...ks), h('span', {}, what)];
+  const list = h('div', { class: 'shortcut-list' },
+    h('h4', {}, 'File'),
+    ...row([MOD, 'S'], 'Save'), ...row([MOD, 'Shift', 'S'], 'Save as…'), ...row([MOD, 'O'], 'Open a design or PowerPoint file'),
+    ...row([MOD, 'E'], 'Export the template'),
+    h('h4', {}, 'Edit'),
+    ...row([MOD, 'Z'], 'Undo'), ...row([MOD, 'Shift', 'Z'], 'Redo (also ' + MOD + '+Y)'),
+    ...row([MOD, 'C'], 'Copy'), ...row([MOD, 'V'], 'Paste (an image too)'), ...row([MOD, 'D'], 'Duplicate'),
+    ...row([MOD, 'A'], 'Select everything on the layout'), ...row(['Del'], 'Delete the selection'),
+    ...row(['←', '↑', '→', '↓'], 'Nudge (by the grid when snapping to a visible grid)'), ...row(['Shift', 'arrow'], 'Nudge by 0.1 in'),
+    ...row(['Esc'], 'Clear the selection'),
+    h('h4', {}, 'View'),
+    ...row([MOD, '+'], 'Zoom in'), ...row([MOD, '−'], 'Zoom out'), ...row([MOD, '0'], 'Fit the slide to the window'),
+    ...row([MOD, 'wheel'], 'Zoom'), ...row(['?'], 'This list'));
+  openModal('Keyboard shortcuts', [list, h('p', { class: 'muted small' }, 'Drop a design (.json) or a PowerPoint file on the window to open it, or an image on the slide to add it.')]);
 }
 
 // ------------------------------------------------------------------------------------------
@@ -2167,12 +2418,15 @@ function zoomFit() { ui.zoom = 1; renderStage(); }
 function zoomBy(f) { ui.zoom = clamp(ui.zoom * f, 0.2, 8); renderStage(); }
 
 const COMMANDS = {
-  new: () => {
-    if (!confirm('Start a new template? Unsaved changes to the current design will be lost (save it first if you want to keep it).')) return;
+  new: async () => {
+    if (!(await confirmDiscard('Start a new template?'))) return;
     newDoc(); ui.layoutIdx = 0; ui.sel = []; resetHistory(); renderAll(); zoomFit(); autosave();
+    setFile(null, null, true);
   },
-  open: () => { $('#fileOpen').value = ''; $('#fileOpen').click(); },
+  open: openFile,
   save: saveDesign,
+  saveAs: saveDesignAs,
+  shortcuts: showShortcuts,
   undo, redo,
   zoomIn: () => zoomBy(1.2), zoomOut: () => zoomBy(1 / 1.2), zoomFit,
   build: buildTemplate,
@@ -2198,8 +2452,16 @@ function onKeyDown(ev) {
   const tag = (ev.target.tagName || '').toLowerCase();
   const typing = tag === 'input' || tag === 'textarea' || tag === 'select' || ev.target.isContentEditable;
   const mod = ev.ctrlKey || ev.metaKey;
-  if (mod && ev.key.toLowerCase() === 's') { ev.preventDefault(); saveDesign(); return; }
+  if ($('.modal-backdrop')) return; // a dialog is open
+  const key = ev.key.toLowerCase();
+  if (mod && key === 's') { ev.preventDefault(); if (ev.shiftKey) saveDesignAs(); else saveDesign(); return; }
+  if (mod && key === 'o') { ev.preventDefault(); openFile(); return; }
+  if (mod && key === 'e') { ev.preventDefault(); finishEditing(); buildTemplate(); return; }
   if (typing) return;
+  if (mod && (ev.key === '=' || ev.key === '+')) { ev.preventDefault(); zoomBy(1.2); return; }
+  if (mod && ev.key === '-') { ev.preventDefault(); zoomBy(1 / 1.2); return; }
+  if (mod && ev.key === '0') { ev.preventDefault(); zoomFit(); return; }
+  if (ev.key === '?' && !mod) { ev.preventDefault(); showShortcuts(); return; }
   if (mod && ev.key.toLowerCase() === 'z') { ev.preventDefault(); if (ev.shiftKey) redo(); else undo(); return; }
   if (mod && ev.key.toLowerCase() === 'y') { ev.preventDefault(); redo(); return; }
   if (mod && ev.key.toLowerCase() === 'd') { ev.preventDefault(); duplicateSelected(); return; }
@@ -2311,20 +2573,31 @@ function bindEvents() {
       $('#buildStatus').textContent = '';
     }
   });
-  $('#fileOpen').addEventListener('change', async (e) => {
+  $('#fileOpen').addEventListener('change', (e) => {
     const f = e.target.files[0];
-    if (!f) return;
-    try {
-      if (/\.(pptx|potx)$/i.test(f.name)) { e.target.value = ''; await openImport(f); return; }
-      loadDesign(JSON.parse(await f.text()));
-      autosave();
-      toast(`Opened ${f.name}`);
-    } catch (err) {
-      toast(`Could not open ${f.name}: ${err.message}`, true);
-    }
+    e.target.value = '';
+    if (f) openChosenFile(f);
+  });
+  // -- a design or PowerPoint file dropped anywhere opens it; any other drop off the slide is
+  // -- swallowed, so the browser doesn't navigate away to the file
+  let dragDepth = 0;
+  const hasFiles = (e) => Array.from(e.dataTransfer?.types || []).includes('Files');
+  document.addEventListener('dragenter', (e) => { if (hasFiles(e)) { dragDepth++; document.body.classList.add('drop-target'); } });
+  document.addEventListener('dragleave', (e) => { if (hasFiles(e) && --dragDepth <= 0) { dragDepth = 0; document.body.classList.remove('drop-target'); } });
+  document.addEventListener('dragover', (e) => { if (hasFiles(e)) e.preventDefault(); });
+  document.addEventListener('drop', (e) => {
+    dragDepth = 0;
+    document.body.classList.remove('drop-target');
+    if (!hasFiles(e)) return;
+    const wasHandled = e.defaultPrevented; // an image dropped on the slide
+    e.preventDefault();
+    if (wasHandled) return;
+    const f = Array.from(e.dataTransfer.files || []).find((x) => /\.(json|pptx|potx)$/i.test(x.name));
+    if (f) openChosenFile(f);
+    else if (Array.from(e.dataTransfer.files || []).some((x) => x.type.startsWith('image/'))) toast('Drop images on the slide to add them.');
   });
   window.addEventListener('beforeunload', () => {
-    try { localStorage.setItem(AUTOSAVE_KEY, JSON.stringify(exportDesign())); } catch (e) { /* too large */ }
+    try { storeSession(); } catch (e) { /* too large */ }
   });
 }
 
@@ -2355,9 +2628,14 @@ async function init() {
     }
   } catch (e) { console.warn('autosave restore failed', e); }
   if (!restored) { newDoc(); resetHistory(); }
+  let meta = null;
+  try { meta = restored ? JSON.parse(localStorage.getItem(FILE_KEY) || 'null') : null; } catch (e) { /* ignore */ }
+  file.name = (meta && meta.name) || null;
+  file.savedHash = !restored || (meta && meta.dirty === false) ? hashDoc() : null;
   bindEvents();
   renderPalette();
   renderAll();
+  updateFileState();
   requestAnimationFrame(zoomFit);
   if (restored) toast('Restored your last session');
 }
@@ -2366,6 +2644,7 @@ async function init() {
 window.designer = {
   get doc() { return doc; }, ui, layout: () => layout(), selected: () => selected(),
   commit, undo, redo, newDoc, resetHistory, renderAll, zoomFit, buildSpec,
+  file, isDirty, saveDesign, saveDesignAs, openChosenFile, showShortcuts,
 };
 
 document.addEventListener('DOMContentLoaded', init);

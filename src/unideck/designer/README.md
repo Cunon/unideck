@@ -122,12 +122,20 @@ Other panels:
 Canvas: drag to move, handles to resize, marquee or Shift/Ctrl-click to multi-select. Moves snap
 to slide edges and centre and to other elements (hold Alt to disable snapping). There's an optional
 grid. Also: align/distribute, z-order, layer list with drag reordering, copy/paste between layouts,
-undo/redo, and Ctrl+wheel zoom.
+undo/redo, and Ctrl+wheel zoom. Press **?** (or the **?** button) for the list of keyboard shortcuts.
 
 ## Saving work
 
-- **Save design** writes a `.design.json` file that holds everything, including images and the
-  base template. Re-open it with **Open…**. The browser also autosaves to local storage.
+- **Save** (Ctrl+S) writes a `.design.json` file that holds everything, including images and the
+  base template. **Save as…** (Ctrl+Shift+S) saves it under a new name. Re-open it with **Open…**
+  (Ctrl+O), or drop it on the window. The browser also autosaves to local storage, so a reload or
+  a crash picks up where you left off.
+- In Chrome and Edge, the first Save asks where to put the file, and later Saves write straight back
+  to that file (or to the file you opened). Firefox and Safari can't write to your files: Save
+  downloads the design, Save as asks for its name, and the browser chooses the folder (usually
+  Downloads).
+- Next to the template name, **●** means unsaved changes and **✓** means everything is saved; the
+  browser tab shows a • too. **New** and **Open…** offer to save unsaved changes first.
 - Build from the command line without the GUI:
 
   ```sh
